@@ -14,7 +14,66 @@ list. Submitted is not accepted: whether and when anything is merged is
 the maintainers' decision. The completion of B2 is recorded in
 `docs/ROADMAP.md`.
 
-**Revision v9 (prepared 2026-11-05) is NOT pushed.** It is v8 with two
+**Revision v13 (prepared 2026-12-24) was pushed on 2026-12-24** (fast-forward of v10; the merge request now carries `0506bf624`). It is v12 with one
+commit on top, "genesys: GL126, say that the backend has run on a second
+unit": wording only, the `.desc` comment and one source comment in
+`gl126.cpp`. No code changes, so the hardware runs remain those made with
+v11 and v12 (Tests 127 and 128). v12's commits keep their ids, so v13 is a
+fast-forward of v10; the owner pushed it with
+`git -C ~/Dokument/Github/sane-wp3-v13 push fork
+wp3-gl126-submission-v13:wp3-gl126-submission-v5`. The package in
+`sane/wp3-package/` holds v13: thirteen commits on base
+`59d255866046e5909208b3da3a6911dd2896a7ec`, tip
+`0506bf62422d4b75aada2b87a7578597d5956a8c`, tree
+`59e7f9da6ee9dd55ab9f289dd76d3fc0b1cb858d`. Proposed description text:
+section 7b.
+
+**Revision v12 (prepared 2026-12-24) was not pushed on its own**; v13
+contains it. It is v11 with one
+commit on top, "genesys: GL126, do not write the scan counter when
+parking": v10 and earlier sent two control writes at the end of every scan
+pass with fixed values copied from captures, and those writes are the
+vendor's scan counter in the scanner's serial flash
+(`docs/protocol-notes.md`, "The scan counter in the serial flash"). The
+commit takes the two writes out of the park program of all six profiles.
+v11's commits keep their ids. Run on hardware on 2026-12-24
+(Test 128: load, plain 3600 dpi, 600 dpi, eject). Tip
+`a31a4585be7c3fef5675a8db0c354be2a2c2fee7`, tree
+`812964d74dab911a0d8f2f3ebcd4aba220f2737f`.
+
+**Revision v11 (prepared offline 2026-12-23) was not pushed on its own**;
+v12 contains it. It is v10
+with one commit on top, "genesys: GL126, bring the two pixel rows
+together at 7200 dpi": edges at 7200 dpi had a comb because the sensor's
+two pixel rows, 4 lines apart, were delivered as read
+(`docs/protocol-notes.md`, "Pixel-row stagger at 7200 dpi"). Run on
+hardware on 2026-12-24 (Test 127: frame 1 at 7200 dpi, the visible lines,
+even and odd columns in register; the infrared source at 7200 dpi not
+run). Tip `06c90d3ac0d0a8b48c0b1a1d85fa51a918d0ef0c`, tree
+`393d549f1d76de1090d6ffd812e9eb8100be4348`.
+
+**Revision v10 (prepared offline 2026-12-06) was pushed to the merge
+request on 2026-12-08** at the maintainer's request. It is v9
+with three commits on top, so nothing is rebased and the base and the
+seven v9 commits keep their ids: two patches from bearyjd (PR #84, author
+kept: log what the magazine load saw when a program op fails; tell the
+operator when to take the magazine out and push it back in, with a next
+step in the load failure message and a `FILM MAGAZINE (GL126)` section in
+the man page), and "genesys: GL126, the slide holder" (a `holder` option,
+`strip` by default or `slide`, with the slide ledger and the slide travel
+bound; issue #70). The slide path has run on two units at 600 dpi
+(`docs/test-log.md`, Test 125 and the external report of 2026-11-15); the
+two bearyjd patches have only been built and checked offline. Export and
+its verification: `sane/wp3-package/README.md`.
+
+**Revision v9 (prepared 2026-11-05) was pushed to the merge request on
+2026-11-08** by the owner from the `sane-wp3-v9` worktree (`git push fork
+wp3-gl126-submission-v9:wp3-gl126-submission-v5 --force-with-lease`,
+`94628f3f2..18bea9b32`, a fast-forward: v9 descends from v8). The fork
+pipeline on `18bea9b32` passed all eight jobs (3041799540), the merge
+request shows no conflicts, its description was edited the same day (the
+testing paragraph, a paragraph on v9, limitations 1 "Two units" and 9) and
+a comment announcing v9 was posted. It is v8 with two
 commits on top. The first is "genesys: GL126, wait for the scanner to stop
 after each calibration acquisition", with a `Co-authored-by` line for
 bearyjd, who designed the wait: the two status reads after each calibration
@@ -28,8 +87,9 @@ five v8 commits are unchanged, so nothing is rebased; the merge request
 was open and without conflicts on 2026-11-05. Hardware: Test 118 on the
 developer's unit, with the development clone's build of the same GL126
 sources, and the v9 tree's own build on bearyjd's unit through the whole
-test table (`docs/test-log.md`, external report of 2026-11-07: the unit
-that needed the wait, every gate poll waited, none timed out). Export and
+test table (`docs/test-log.md`, external reports of 2026-11-07: 600 dpi,
+plain 3600 and 3600 dpi infrared on the unit that needed the wait; every
+reg 0x100 gate poll waited 9–26 ms, none timed out). Export and
 its verification: `sane/wp3-package/README.md`. The
 sections below describe the series as submitted (v8) unless they say
 otherwise.
@@ -58,7 +118,10 @@ the interface is a mock and testing mode is on); (4) `sane_open_impl`/
 `clear_halt` and no-`reset` handling stays); (5) the `.desc` status is
 `:basic`, not `:good`, and the comment says "Experimental: developed and
 tested on a single unit." (the owner's decision, to match how the
-maintainer described the submission). Limitation 6 (process lock) was
+maintainer described the submission). (2026-12-24: the owner changed the
+comment to "Experimental: developed on a single unit; also run on one
+other user's unit.", since the backend has now run on a second unit; in
+v13.) Limitation 6 (process lock) was
 removed and the state-file item rewritten on its own. **Not
 hardware-run.** No hardware run is needed for the lock removal: no byte
 sent to the scanner changes, and the lock itself never caused any USB
@@ -124,7 +187,11 @@ has not started and nothing is merged. §1 has the details.
 | | |
 |---|---|
 | v7 (pushed 2026-10-13) | branch `wp3-gl126-submission-v7`, worktree `~/Dokument/Github/sane-wp3-v7`, base `a8676a6f7d21adf5137936a3b406fbde70795220`, 5 commits, tip `cf21d4327b86ec768c1dbfda25451052c994ee47`, tree `f2a530c170b91065c7b5f8b60b71e4aa73af4257` |
-| v9 (prepared 2026-11-05, NOT pushed) | branch `wp3-gl126-submission-v9`, worktree `~/Dokument/Github/sane-wp3-v9`, base `59d255866046e5909208b3da3a6911dd2896a7ec` (unchanged), 7 commits (the five of v8 with their ids, plus `8f409b42c` and `18bea9b32`), tip `18bea9b3242d0f099155a6be761273dca55132bb`, tree `60c3bff8768a39b201a2dd0282e733a45273a7de` |
+| v13 (prepared and pushed 2026-12-24) | branch `wp3-gl126-submission-v13`, worktree `~/Dokument/Github/sane-wp3-v13`, base `59d255866046e5909208b3da3a6911dd2896a7ec` (unchanged), 13 commits (the twelve of v12 with their ids, plus the wording about the second unit), tip `0506bf62422d4b75aada2b87a7578597d5956a8c`, tree `59e7f9da6ee9dd55ab9f289dd76d3fc0b1cb858d` |
+| v12 (prepared 2026-12-24, not pushed on its own) | branch `wp3-gl126-submission-v12`, worktree `~/Dokument/Github/sane-wp3-v12`, base `59d255866046e5909208b3da3a6911dd2896a7ec` (unchanged), 12 commits (the eleven of v11 with their ids, plus the park without the scan counter writes), tip `a31a4585be7c3fef5675a8db0c354be2a2c2fee7`, tree `812964d74dab911a0d8f2f3ebcd4aba220f2737f` |
+| v11 (prepared 2026-12-23, not pushed on its own) | branch `wp3-gl126-submission-v11`, worktree `~/Dokument/Github/sane-wp3-v11`, base `59d255866046e5909208b3da3a6911dd2896a7ec` (unchanged), 11 commits (the ten of v10 with their ids, plus the 7200 dpi pixel rows), tip `06c90d3ac0d0a8b48c0b1a1d85fa51a918d0ef0c`, tree `393d549f1d76de1090d6ffd812e9eb8100be4348` |
+| v10 (pushed 2026-12-08) | branch `wp3-gl126-submission-v10`, worktree `~/Dokument/Github/sane-wp3-v10`, base `59d255866046e5909208b3da3a6911dd2896a7ec` (unchanged), 10 commits (the seven of v9 with their ids, plus the two of bearyjd and the slide holder), tip `4a6b1b4da01af06e34d333d953f405c8492ef5da`, tree `2d7efbcf97f7cca62b83fad7c19be92e1e62efaa` |
+| v9 (pushed 2026-11-08) | branch `wp3-gl126-submission-v9`, worktree `~/Dokument/Github/sane-wp3-v9`, base `59d255866046e5909208b3da3a6911dd2896a7ec` (unchanged), 7 commits (the five of v8 with their ids, plus `8f409b42c` and `18bea9b32`), tip `18bea9b3242d0f099155a6be761273dca55132bb`, tree `60c3bff8768a39b201a2dd0282e733a45273a7de` |
 | v8 (pushed 2026-10-16) | branch `wp3-gl126-submission-v8`, worktree `~/Dokument/Github/sane-wp3-v8`, base `59d255866046e5909208b3da3a6911dd2896a7ec`, 5 commits (`ac80e0a82`, `787f03718`, `506f5898e`, `cfb390a6d`, `94628f3f2`), tip `94628f3f2f538b7bc215d90d65ef1f92ff5dae6a`, tree `ab97f45fcb35d812262216f815423f3716a0159a` |
 | Branch | `wp3-gl126-submission-v6` (local name; pushed 2026-10-02 to the merge request, whose source branch in the fork is still named `wp3-gl126-submission-v5` but holds these v6 commits) |
 | Worktree | `~/Dokument/Github/sane-wp3-v6` (a `git worktree` of the sane-backends clone) |
@@ -373,9 +440,11 @@ a gap; see §7.
 
 ## 4. Hardware evidence, and its limits
 
-All of it from **one scanner**. Only one exists for this project and no
-second unit will be available, so cross-unit behaviour is unverified and
-is declared as a limitation rather than assumed.
+The tests in this table are all from **one scanner**, the only one this
+project has. The backend has also run on one other user's unit (v9 and
+the slide path, sections 1 and 6; the README says which units have run the
+driver). Cross-unit behaviour beyond that is unverified and is declared as
+a limitation rather than assumed.
 
 | test | what it establishes |
 |---|---|
@@ -394,7 +463,9 @@ Earlier work covering the profiles, geometry and image path is in
 *This text, with §6, is the description of merge request !1032 as
 submitted on 2026-09-29. Written to stand on its own as a merge request
 description: no dates, no internal document names, no test numbers.
-Rewritten 2026-09-28 to that standard.*
+Rewritten 2026-09-28 to that standard. The testing paragraph, the last one,
+was revised here on 2026-12-24 (second unit); the replacement is offered in
+section 7b.*
 
 > **genesys: support for the GL126 and the Plustek OpticFilm 135i**
 >
@@ -470,7 +541,9 @@ Rewritten 2026-09-28 to that standard.*
 > evaluates, and the recovery is a power cycle, never an automatic
 > retry.
 >
-> Testing: one unit, over an extended bring-up. Every resolution the
+> Testing: developed and tested on one unit, over an extended bring-up;
+> later revisions have also run their load, scan and eject cycle on a
+> second user's unit (see Known limitations, 1). Every resolution the
 > vendor's captures cover (600, 1200, 2400, 3600, 7200 dpi) plus the
 > infrared pass has been scanned through the backend from `scanimage`.
 > The backend-driven magazine flow, a full load, scan and eject cycle
@@ -479,18 +552,21 @@ Rewritten 2026-09-28 to that standard.*
 > 120 s timeout and both refusals. `tstbackend -l 1` passes against this
 > series (22 965 checks, 0 warnings, 0 errors, no writes to the device);
 > `tstbackend -l 2` and `scanimage -T` were not run, because they cancel
-> a scan mid-pass, which on this unit needs a power cycle, and there is
-> one unit. Interrupting a scan mid-pass leaves the transport unparked
-> and needs a power cycle; no automatic recovery exists, by design.
-> Known limitations are listed below; the most important is that a
-> single unit exists for this work, so nothing here is verified across
-> units.
+> a scan mid-pass, which on this unit needs a power cycle. Interrupting a
+> scan mid-pass leaves the transport unparked and needs a power cycle; no
+> automatic recovery exists, by design. Known limitations are listed
+> below; the most important is that cross-unit verification is limited to
+> that one further unit.
 
 ## 6. Known limitations, to accompany any submission
 
-1. **One unit.** Everything is verified on a single scanner. Cross-unit
-   behaviour, and any unit-to-unit variation in calibration constants, is
-   unverified.
+1. **Two units.** Everything was developed and verified on a single
+   scanner; revision v9 has also run its load, scan and eject cycle on a
+   second unit (600 dpi, plain 3600 dpi and 3600 dpi infrared).
+   Calibration offsets came out identical and gains within two codes on
+   the two, and on a third unit with the companion driver. Any wider
+   unit-to-unit variation is unverified. (Synced 2026-12-06 with the
+   merge request description as edited on 2026-11-08.)
 2. **The backend delivers the whole overscan window.** The driver this
    grew from crops to the aperture on the host; that is not ported, so
    the image carries margins beyond the frame.
@@ -525,13 +601,127 @@ Rewritten 2026-09-28 to that standard.*
    vendor's own rendering and has not been traced to any code
    (the analysis is in the companion repository). Nothing in this series depends
    on it.
-9. **Strip holder only.** The backend supports the 35 mm film-strip
-    holder (frames 1 to 6). The four-slide holder that ships with the
-    scanner and Plustek's optional panoramic holder are not supported:
-    the backend has no slide positioning and no long-scan mode, and
-    neither holder has been scanned through it. The slide holder has
-    only been tried with the companion driver, with one mounted slide
-    in one position.
+9. **Two holders: the film strip holder and the mounted-slide holder.**
+   The `holder` option (`strip`, the default, or `slide`) selects which
+   one is in the magazine; with `slide`, `frame` counts its four openings.
+   The strip holder (frames 1 to 6) is the original path. The slide path
+   has run on hardware on two units, at 600 dpi only: load, opening 1,
+   opening 4 and eject, with FEEDL 6236 and 59471 as tabled and no poll
+   timeouts (`docs/test-log.md`, Test 125 and the external report of
+   2026-11-15); those runs used the same GL126 sources built in a
+   development tree on an older upstream base, not the series' own
+   build. Not run on hardware: openings 2 and 3, the other dual-light
+   profiles (1200, 2400, 7200 dpi, 3600 dpi with infrared), and the
+   refusals through `scanimage`. The slide holder needs a dual-light
+   profile; plain 3600 dpi is refused before anything is written. The
+   backend delivers the whole overscan window of the opening and does
+   not crop (limitation 2). Plustek's optional panoramic holder is not
+   supported: the backend has no long-scan mode and that holder has not
+   been scanned through it.
+
+## 7a. Merge request description edits for v10 (ready to paste, owner posts)
+
+Prepared 2026-12-06 against the description as it reads on GitLab that
+day. Two edits; everything else stays.
+
+**Add after the v9 paragraph:**
+
+> Revision v10 adds three commits on top of v9; the base and the seven v9
+> commits are unchanged. The first two are from the owner of the second
+> unit: more debug logging when a magazine load fails (what the edge
+> wait, the post-settle check and the load program read), and load
+> guidance text (when to take the magazine out and push it back in, a
+> next step in the load failure message, and a `FILM MAGAZINE (GL126)`
+> section in `sane-genesys.5`). Both change log and message text only; no
+> transfer, wait or timing differs. The third adds the mounted-slide
+> holder: a `holder` option (`strip`, the default, or `slide`); with
+> `slide`, `frame` counts the holder's four openings. Positioning uses the
+> same program as the strip holder, with its own FEEDL targets and a
+> travel bound, and plain 3600 dpi is refused for slides because its
+> window clips a mounted slide. The slide path has run on both units at
+> 600 dpi (load, openings 1 and 4, eject), with no timeouts.
+
+**Replace limitation 9 with:**
+
+> 9. **Two holders.** The backend supports the 35 mm film-strip holder
+> (frames 1 to 6) and the four-slide holder that ships with the scanner
+> (`holder=slide`, openings 1 to 4, dual-light profiles only). The slide
+> path has run on two units at 600 dpi, openings 1 and 4; openings 2 and
+> 3 and the other resolutions have not been run on hardware. For a slide
+> the backend delivers the whole overscan window of the opening and does
+> not crop (see limitation 2). Plustek's optional panoramic holder is not
+> supported: the backend has no long-scan mode, and that holder has not
+> been tried.
+
+## 7b. Merge request description edits for v13 (ready to paste, owner posts)
+
+**Note, 2026-12-24:** the owner updated the merge request description with
+the v13 paragraph. The testing paragraph posted is not the replacement
+drafted below: it keeps the description's existing first sentence ("the
+backend was brought up on one unit over an extended period; since revision v9
+it has also run on a second unit") with two changes: ", and there is one
+unit" is removed, and the last sentence now ends "…the most important is
+that cross-unit verification is limited to that one further unit." The GitLab
+pipeline for v13 passed.
+
+Prepared 2026-12-24, to go with the push of v13, which carries the three
+commits made since v10. One addition and one replaced paragraph;
+everything else stays. The description on GitLab was last edited by the
+owner after §5 was written, so compare the testing paragraph there before
+replacing it.
+
+**Add after the v10 paragraph (section 7a):**
+
+> Revision v13 adds three commits on top of v10; the base and the ten v10
+> commits are unchanged. The first: at 7200 dpi the sensor delivers two rows of
+> 3600 dpi pixels in each line, 4 lines apart along the film, and the
+> backend delivered them as read, so edges across the film had a fine
+> comb. The commit gives the GL126 7200 dpi sensor entries `stagger_y`
+> {0, 4} and lets the core's existing pixel-shift step correct it. The
+> frontend receives 4 lines fewer at 7200 dpi (10660 instead of 10664);
+> the lines read from the scanner and the registers written are unchanged,
+> and so are the other resolutions. Run on the developer's unit: frame 1
+> at 7200 dpi Color through `scanimage`, 10512 x 10660 px, 1 351 254 528
+> raw bytes, no poll timeouts, even and odd columns in register in R, G
+> and B. Not run with it: the infrared source at 7200 dpi, frames 2 to 6,
+> and the slide holder at 7200 dpi.
+>
+> The second commit fixes a fault: v10 and earlier wrote fixed counter
+> values to the scanner at every park. The park program ended each scan
+> pass with two control writes (value 0x008b) copied from captures of the
+> vendor's software. They are the vendor's scan counter, kept in the
+> scanner's serial flash. The two writes are removed from all six
+> profiles; every other write, read and wait in the park is unchanged. Run
+> on the developer's unit: load, plain 3600 dpi, 600 dpi and eject through
+> `scanimage`, every park completed, no poll timeouts. Not run with it:
+> the other resolutions and the infrared source. What the writes are was
+> pointed out by the optiscan135 project
+> (github.com/sasha-nordiclab/optiscan135) and checked against captures of
+> the vendor's software.
+>
+> The third commit changes wording only: the `.desc` comment now reads
+> "Experimental: developed on a single unit; also run on one other user's
+> unit.", and a comment in `gl126.cpp` no longer says that only one unit
+> exists. No code changes.
+
+**Replace the testing paragraph (the one starting "Testing:") with:**
+
+> Testing: developed and tested on one unit, over an extended bring-up;
+> later revisions have also run their load, scan and eject cycle on a
+> second user's unit (see Known limitations, 1). Every resolution the
+> vendor's captures cover (600, 1200, 2400, 3600, 7200 dpi) plus the
+> infrared pass has been scanned through the backend from `scanimage`.
+> The backend-driven magazine flow, a full load, scan and eject cycle
+> with no external command, has been run from `scanimage` and from
+> digiKam, including a power-cycled unit with a latched magazine, the
+> 120 s timeout and both refusals. `tstbackend -l 1` passes against this
+> series (22 965 checks, 0 warnings, 0 errors, no writes to the device);
+> `tstbackend -l 2` and `scanimage -T` were not run, because they cancel
+> a scan mid-pass, which on this unit needs a power cycle. Interrupting a
+> scan mid-pass leaves the transport unparked and needs a power cycle; no
+> automatic recovery exists, by design. Known limitations are listed
+> below; the most important is that cross-unit verification is limited to
+> that one further unit.
 
 ## 8. Changes to shared genesys code, hunk by hunk
 
@@ -641,6 +831,22 @@ after Test 92 verified the flow on hardware.
 | `genesys.cpp`, `set_option_value` (new `case OPT_LOAD_FILM` body, new `case OPT_CHECK_STATUS`) | `OPT_LOAD_FILM`'s case now calls `gl126::magazine_load_film()` (was `magazine_release()`, a plain rename of the C++ function it forwards to -- the case's own three lines are otherwise the same shape); `OPT_CHECK_STATUS`'s case calls `gl126::magazine_check_status()` and sets `SANE_INFO_RELOAD_OPTIONS`, the same pattern the other two film buttons already use | additive (a new case in a switch shared by every ASIC, reached only when `option == OPT_CHECK_STATUS`; unreachable elsewhere since the option is `SANE_CAP_INACTIVE` there) | none |
 | `test_scanner_interface.{h,cpp}` | GL126's test-mode constructor now also seeds regs `0x3b`/`0x3c` to `0x00`, alongside the pre-existing `0x01`/`0x101` seeds; **review round two (finding F)**: every `write_*` method (`write_register`, `write_registers`, `write_0x8c`, `bulk_write_data`, `write_buffer`, `write_gamma`, `write_ahb`, `write_fe_register`) now increments a counter, exposed as `write_count()` alongside the pre-existing `out_transfer_count()`; a new `seed_register()` writes the cache directly, uncounted, for test setup | gated (the register seeds, `AsicType::GL126` branch only) / additive, test-mode only (the counter and `seed_register()`) | none -- test-mode-only, no other ASIC's branch touched, no production caller |
 | `test_usb_device.{h,cpp}` (in commit 2 of the series since v3) | a small `out_transfer_count()` counter on the test-mode USB mock, incremented on every OUT control transfer and `bulk_write` | additive, test-mode only | none -- these are test-harness classes with no production caller |
+
+v10 adds the slide holder (issue #70), with these changes in shared code:
+
+| file | change | class | effect on other ASICs |
+|---|---|---|---|
+| `genesys.h` | one new `Genesys_Option` value, `OPT_HOLDER`, inserted between `OPT_CHECK_STATUS` and `OPT_FRAME`; `Genesys_Scanner::holder` (string, `"strip"`) | additive | option **indices** from `OPT_FRAME` onward shift by one more, for every model, the same class of change as the additions above; addressed by name, `SANE_CAP_INACTIVE` on every other ASIC |
+| `genesys.cpp` | the `holder` string option (declared, listed as inactive on every other ASIC), its get and set cases (switching swaps the `frame` range between 1-6 and 1-4 and announces `SANE_INFO_RELOAD_OPTIONS \| SANE_INFO_RELOAD_PARAMS`), and `settings.slide_holder` set in `calculate_scan_settings` | gated (inactive elsewhere) | none |
+| `settings.h` | `Genesys_Settings::slide_holder` (default false) | additive field with a default | none, no shared code reads it |
+| `doc/sane-genesys.man` | a `FILM MAGAZINE (GL126)` section (from bearyjd's text patch) and a paragraph on the `holder` option | documentation | none |
+
+v11 brings the two pixel rows together at 7200 dpi, with one change in
+shared code (v12 changes only the GL126 tables, v13 only comment and description text):
+
+| file | change | class | effect on other ASICs |
+|---|---|---|---|
+| `tables_sensor.cpp` | the GL126 sensor entries get a `stagger_y` per resolution: {0, 4} at 7200 dpi, empty elsewhere; the core's existing pixel-shift step then applies | gated (the GL126 sensor entries only) | none |
 
 **Rationale for the register-seed and counter additions.** Both are
 test-harness fixes needed by the new offline suite

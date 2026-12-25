@@ -43,7 +43,7 @@ from typing import Callable
 
 import usb.core
 
-from . import diag, holder, image, safety, tables
+from . import buttons, diag, holder, image, safety, tables
 from .device import EJECT_WAIT_TIMEOUT, SUPPORTED_DPIS, Scanner
 from .usbio import InterruptOverflowError, Of135iError, UsbIo
 
@@ -144,15 +144,18 @@ def _resolve_position_offset(args) -> "tuple[float | None, str | None]":
 
 
 def _validate_overscan(overscan: float, frames, dpi: int = 3600,
-                       dual: bool = False, slide: bool = False,
-                       offset_mm: float = 0.0) -> str | None:
+                       dual: bool = False, offset_mm: float = 0.0,
+                       slide: bool = False) -> str | None:
     """Check a --overscan value and its whole resulting geometry BEFORE any
     hardware write. Returns an error message, or None if every frame's
     window (FEEDL, scan start/end, line and chunk count) is inside the
     proven transport travel. A bad argument is thus caught before the
     device is even opened, not after calibration. ``offset_mm`` is the
     --position-offset the windows are computed with (checked on its own
-    by _validate_position_offset first)."""
+    by _validate_position_offset first). ``slide``: the frames are
+    mounted-slide openings, checked with holder.slide_dual_geometry (the
+    window the device will command, including the slide-only travel
+    check); dual profiles only, which the caller has already checked."""
     import math
     if not math.isfinite(overscan):
         return f"--overscan must be a finite number, got {overscan}"
@@ -161,6 +164,7 @@ def _validate_overscan(overscan: float, frames, dpi: int = 3600,
     if overscan > _MAX_OVERSCAN_MM:
         return (f"--overscan {overscan} mm exceeds the {_MAX_OVERSCAN_MM} mm "
                 f"sanity limit")
+    what_frame = "slide" if slide else "frame"
     for frame in frames:
         try:
             if slide:
@@ -199,18 +203,16 @@ def _validate_overscan(overscan: float, frames, dpi: int = 3600,
                     offset_mm=offset_mm,
                 )
         except (safety.FrameOutOfRangeError, safety.FeedlOutOfRangeError) as e:
-            what = "slide" if slide else "frame"
             hint = (f" (the slide default is {holder.SLIDE_OVERSCAN_MM} mm; slide 4 "
                     f"is the furthest window, see docs/slide-scanning.md)"
                     ) if slide else ""
             arg = (f"--overscan {overscan} mm with --position-offset {offset_mm} mm"
                    if offset_mm else f"--overscan {overscan} mm")
-            return f"{arg} is out of range for {what} {frame}: {e}{hint}"
+            return f"{arg} is out of range for {what_frame} {frame}: {e}{hint}"
         except ValueError as e:
             if "position offset" in str(e):
                 return f"--position-offset: {e}"
-            what = "slide" if slide else "frame"
-            return f"the scan window for {what} {frame} is not valid: {e}"
+            return f"the scan window for {what_frame} {frame} is not valid: {e}"
     return None
 
 
@@ -236,11 +238,22 @@ _STATUS_REGS = (0x01, 0x31, 0x32, 0x35)
 _BUTTON_NAMES = {0x48: "eject", 0x04: "sensor"}
 
 
+def _presence_bit_unchecked(reg01: int, reg32: int) -> bool:
+    """True in the one state where a set loader-sensor bit (reg 0x101 bit
+    0x08) is not backed by a measurement of ours: an initialised scanner
+    (reg 0x01 = 0x22) with reg 0x32 bit 0x02 clear. With the bit set the
+    sensor followed a removed magazine (Test 97, part C); with it clear
+    nobody has pulled a magazine out and looked. See
+    docs/hardware-safety.md, "The sensor bit and reg 0x32 bit 0x02"."""
+    return reg01 == safety.REG01_IDLE and not reg32 & 0x02
+
+
 def _cmd_status(args: argparse.Namespace) -> int:
     try:
         with UsbIo.open(readonly=True) as io:
+            vals = {}
             for reg in _STATUS_REGS:
-                val = io.read_reg(reg)
+                val = vals[reg] = io.read_reg(reg)
                 print(f"reg 0x{reg:02x} = 0x{val:02x}")
                 if reg == 0x01:
                     print(f"  start state: {safety.classify_reg01(val).value}")
@@ -248,6 +261,12 @@ def _cmd_status(args: argparse.Namespace) -> int:
             print(f"reg 0x101 = 0x{reg101:02x}")
             if reg101 & 0x08:
                 print("magazine: sensor reports present (does not prove it is locked)")
+                if _presence_bit_unchecked(vals[0x01], vals[0x32]):
+                    print("  note: reg 0x32 bit 0x02 is clear (the state a load or a scan "
+                          "leaves). The sensor bit has never been checked against a "
+                          "removed magazine in this state; if the magazine was taken out "
+                          "by hand, power-cycle the scanner before the next command "
+                          "(docs/hardware-safety.md).")
             else:
                 print("magazine: not detected")
             try:
@@ -420,6 +439,13 @@ def _axis_dpi(args, positive: bool):
     return axis_dpi(args.dpi, (3 if positive else 0) * 90 + (getattr(args, "rotate", 0) or 0))
 
 
+def _turned(args) -> bool:
+    """Whether the output gets the vendor orientation (mirror + rot90(,3)):
+    --positive on strips, --slide-positive on slides (without the
+    inversion). Pass to _axis_dpi as its `positive`."""
+    return bool(args.positive or getattr(args, "slide_positive", False))
+
+
 def _write_image(arr, out: str, positive: bool = False, dpi=None) -> None:
     """Write `arr`; a --positive TIFF gets an sRGB ICC profile embedded
     (the positive rendering targets the vendor app's sRGB output), a
@@ -438,7 +464,8 @@ def _parse_frames(spec: str, hold: holder.Holder = holder.DEFAULT) -> list[int]:
     """Parse a --frames spec: comma-separated frame numbers and/or
     inclusive ranges, e.g. "1-4", "2", "1,3-4". Order is preserved,
     duplicates are not removed (scanning a frame twice is a valid,
-    if unusual, request)."""
+    if unusual, request). ``hold`` is the holder whose frame count bounds
+    the numbers (the strip holder unless --holder slide)."""
     frames: list[int] = []
     for part in spec.split(","):
         part = part.strip()
@@ -525,15 +552,55 @@ def _slide_spec(args: argparse.Namespace) -> "str | None":
     return None
 
 
+def _is_slide(args: argparse.Namespace) -> bool:
+    """--holder slide: --frame/--frames are mounted-slide openings 1-4, with
+    the IR-keyed crop and coverage contract. --slide/--slides scan the same
+    openings but write the full overscan pair and no crop (_slide_spec)."""
+    return getattr(args, "holder", "strip") == "slide"
+
+
 def _validate_slide_args(args: argparse.Namespace, dual: bool) -> "str | None":
-    """Slide scans: a dual-light profile only, 35 mm only. Checked before
-    any device I/O."""
+    """Slide scans, in either form: a dual-light profile, 35 mm; --holder
+    slide also refuses --positive. Checked before any device I/O, like the
+    neighbouring --dpi/--overscan checks."""
+    if _slide_spec(args) is not None:
+        if _is_slide(args):
+            return ("--slide/--slides already name the mounted-slide holder's "
+                    "openings and write the full overscan pair; --holder slide "
+                    "takes --frame/--frames and also crops. Give one form. "
+                    "Nothing was sent to the scanner")
+        if getattr(args, "slide_positive", False):
+            return ("--slide-positive applies to --holder slide only, not to "
+                    "--slide/--slides. Nothing was sent to the scanner")
+        if not dual:
+            return ("--slides needs a dual-light profile: add --ir (or pick a "
+                    "--dpi other than 3600). Plain 3600 covers 26.5 mm "
+                    "laterally and clips a mounted slide (Test 85)")
+        if getattr(args, "film", "135") != "135":
+            return "--slides is the 35 mm mounted-slide holder; --film 110 does not apply"
+        return None
+    if not _is_slide(args):
+        if getattr(args, "slide_positive", False):
+            return ("--slide-positive applies to --holder slide only (strip "
+                    "positives are an open question, issue #70). Nothing was "
+                    "sent to the scanner")
+        return None
     if not dual:
-        return ("--slides needs a dual-light profile: add --ir (or pick a "
-                "--dpi other than 3600). Plain 3600 covers 26.5 mm "
-                "laterally and clips a mounted slide (Test 85)")
+        return ("--holder slide needs a dual-light profile: add --ir (or pick "
+                "a --dpi other than 3600). Plain 3600 covers 26.5 mm across "
+                "the frame and clips a mounted slide (Test 85). Nothing was "
+                "sent to the scanner")
     if getattr(args, "film", "135") != "135":
-        return "--slides is the 35 mm mounted-slide holder; --film 110 does not apply"
+        return ("--holder slide is the 35 mm mounted-slide holder; --film 110 "
+                "does not apply. Nothing was sent to the scanner")
+    if args.positive:
+        return ("--positive is refused with --holder slide: it inverts a "
+                "negative (density inversion), and a mounted slide is "
+                "normally positive film, which would come out inverted. "
+                "Without it the raw scan is written, not inverted; "
+                "--slide-positive writes a positive slide as a positive (the "
+                "vendor orientation, no inversion). Nothing was sent to the "
+                "scanner")
     return None
 
 
@@ -551,13 +618,15 @@ def _cmd_scan(args: argparse.Namespace) -> int:
     # (dust removal) and written out.
     dual = args.ir or args.dpi != 3600
     slide_spec = _slide_spec(args)
-    if slide_spec is not None:
-        err = _validate_slide_args(args, dual)
-        if err is not None:
-            print(f"error: {err}", file=sys.stderr)
-            return 2
-        if getattr(args, "overscan", None) is None:
-            args.overscan = holder.SLIDE_OVERSCAN_MM
+    slide = _is_slide(args) or slide_spec is not None
+    err = _validate_slide_args(args, dual)
+    if err is not None:
+        print(f"error: {err}", file=sys.stderr)
+        return 2
+    if slide and getattr(args, "overscan", None) is None:
+        # The slide default (holder.SLIDE_OVERSCAN_MM, sized for the
+        # 38.05 mm opening and slide 4's travel bound).
+        args.overscan = holder.SLIDE_OVERSCAN_MM
     if getattr(args, "overscan", None) is None:
         # The production default on BOTH paths: the A+C contract
         # (corrected mapping + overscan + per-scan coverage + registered
@@ -571,26 +640,17 @@ def _cmd_scan(args: argparse.Namespace) -> int:
         print("error: give exactly one of --frame, --frames, --slide or "
               "--slides", file=sys.stderr)
         return 2
-    if slide_spec is not None:
-        try:
-            frames = _parse_frames(slide_spec, holder.SLIDE)
-        except ValueError as e:
-            print(f"error: {e}", file=sys.stderr)
-            return 2
-    elif args.frames is not None:
-        try:
-            frames = _parse_frames(args.frames)
-        except ValueError as e:
-            print(f"error: {e}", file=sys.stderr)
-            return 2
-    else:
-        try:
-            frames = _parse_frames(str(args.frame))
-        except ValueError as e:
-            print(f"error: {e}", file=sys.stderr)
-            return 2
-    # Slides always carry the -f<N> suffix (also --slide N): downstream
-    # consumers read <stem>-f<N>.overscan.tiff / <stem>-f<N>-ir.overscan.tiff.
+    hold = holder.SLIDE if slide else holder.DEFAULT
+    spec = (slide_spec if slide_spec is not None
+            else args.frames if args.frames is not None else str(args.frame))
+    try:
+        frames = _parse_frames(spec, hold)
+    except ValueError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
+    # --slide/--slides always carry the -f<N> suffix (also --slide N):
+    # downstream consumers read <stem>-f<N>.overscan.tiff /
+    # <stem>-f<N>-ir.overscan.tiff.
     multi = args.frames is not None or slide_spec is not None
 
     # Validate --position-offset, then --overscan and its whole geometry,
@@ -602,8 +662,7 @@ def _cmd_scan(args: argparse.Namespace) -> int:
         return 2
     if getattr(args, "overscan", None) is not None:
         err = _validate_overscan(args.overscan, frames, dpi=args.dpi, dual=dual,
-                                 slide=slide_spec is not None,
-                                 offset_mm=offset)
+                                 offset_mm=offset, slide=slide)
         if err is not None:
             print(f"error: {err}", file=sys.stderr)
             return 2
@@ -679,19 +738,21 @@ def _cmd_scan(args: argparse.Namespace) -> int:
                 log.info("scanning frame %d @ %d dpi%s", frame, args.dpi,
                           " (dual-light pass)" if dual else "")
                 cov = None
-                if slide_spec is not None:
-                    # One slide = the strip path's load-position-scan-PARK
-                    # with the slide geometry. No coverage check (cov stays
-                    # None): the strip crossbar detector does not apply, and
-                    # the full overscan pair IS the slide product.
+                if slide:
+                    # One opening = the strip path's position-scan-PARK with
+                    # the slide geometry. --holder slide: coverage and crop
+                    # keyed on the IR channel (aperture_crop.
+                    # measure_slide_coverage), same contract as strips.
+                    # --slide/--slides: cov stays None, the full overscan
+                    # pair IS the product, so the IR overscan frame is
+                    # ALWAYS written; --ir/--no-clean only decide the dust
+                    # cleaning (see _finish_dual_scan).
                     raw, width, _meta = scanner.scan(
                         frame=frame, ir=True, dpi=args.dpi,
                         overscan_mm=args.overscan, slide=True)
-                    # The IR overscan frame is ALWAYS written for a slide (the
-                    # visible + IR pair is the product); --ir/--no-clean only
-                    # decide the dust cleaning (see _finish_dual_scan).
-                    _finish_dual_scan(args, raw, width, out, write_ir=True,
-                                      frame=frame, slide=True)
+                    cov = _finish_dual_scan(args, raw, width, out,
+                                            write_ir=args.ir or slide_spec is not None,
+                                            frame=frame, slide=True)
                 elif dual:
                     raw, width, _meta = scanner.scan(
                         frame=frame, ir=True, dpi=args.dpi,
@@ -773,10 +834,13 @@ def _orient_pair(args: argparse.Namespace, vis, irr):
     and by the --film 110 hook, which needs the SAME transform the
     aperture product gets, on each individual 110 image crop."""
     import numpy as _np
-    if args.positive:
+    if _turned(args):
         vis = _np.ascontiguousarray(_np.rot90(vis, 3)[:, ::-1])
         if irr is not None:
             irr = _np.ascontiguousarray(_np.rot90(irr, 3)[:, ::-1])
+    if args.positive:
+        # The negative's density inversion. Never for --slide-positive: a
+        # positive slide is written as the positive it already is.
         vis = image.to_positive(vis)
     if args.rotate:
         vis = _np.ascontiguousarray(_np.rot90(vis, k=args.rotate // 90))
@@ -1654,11 +1718,16 @@ def _finish_dual_scan(args: argparse.Namespace, raw: bytes, width: int,
     the SAME aperture-registered visible/IR crop pair right after they
     are computed, before orientation -- see `_film110_hook`.
 
-    `slide=True` (mounted-slide holder): the full overscan frame(s) are
-    the product. No coverage is measured (the detector looks for the
-    strip holder's crossbars, which a slide holder does not have), nothing
-    is cropped, and None is returned -- so a slide is never counted as a
-    coverage failure.
+    `slide=True` is a mounted-slide opening. With --slide/--slides the full
+    overscan frame(s) are the product: no coverage is measured, nothing is
+    cropped, and None is returned -- so such a slide is never counted as a
+    coverage failure. With --holder slide coverage is measured on the IR
+    channel only, for the slide mount's aperture (aperture_crop.
+    measure_slide_coverage; the strip check looks for the strip holder's
+    opening edges), with the strips' contract: overscan always kept, the
+    cropped pair only when verified. No --position-offset hint on a
+    failure: the margins say where the slide sits in its mount, not where
+    the unit's windows are.
     """
     import numpy as _np
 
@@ -1681,9 +1750,11 @@ def _finish_dual_scan(args: argparse.Namespace, raw: bytes, width: int,
     if _shift:
         ir = ir[_shift:-_shift]
 
-    # Cleaning follows --ir (and --no-clean). For a slide the IR file is
+    # --slide/--slides: the full window is the product (no coverage, no crop).
+    full_window = slide and _slide_spec(args) is not None
+    # Cleaning follows --ir (and --no-clean). For --slides the IR file is
     # always written, so write_ir no longer implies --ir there.
-    clean = (args.ir if slide else write_ir) and not args.no_clean
+    clean = (args.ir if full_window else write_ir) and not args.no_clean
     if clean:
         visible = image.remove_dust(visible, ir, dpi=args.dpi)
 
@@ -1692,7 +1763,12 @@ def _finish_dual_scan(args: argparse.Namespace, raw: bytes, width: int,
     # (split_ir rolled it into register, then cropped by the same shift
     # above) share one line grid; measure_coverage_dual checks that. The IR
     # array is used for coverage even when no IR file is written.
-    cov = None if slide else aperture_crop.measure_coverage_dual(visible, ir, dpi=args.dpi)
+    if full_window:
+        cov = None
+    elif slide:
+        cov = aperture_crop.measure_slide_coverage(ir, dpi=args.dpi)
+    else:
+        cov = aperture_crop.measure_coverage_dual(visible, ir, dpi=args.dpi)
 
     # _orient_pair is the module-level helper above (shared with the
     # --film 110 hook): same orientation fix as the plain path, applied
@@ -1709,13 +1785,13 @@ def _finish_dual_scan(args: argparse.Namespace, raw: bytes, width: int,
         # from digitize, where the IR is only --rotate'd (positive=False is
         # correct there).
         image.write_tiff16(_np.stack([arr, arr, arr], axis=-1), path,
-                           dpi=_axis_dpi(args, args.positive))
+                           dpi=_axis_dpi(args, _turned(args)))
 
     # Preserve the full overscan frame(s) regardless of the verdict
     # (raw-data principle), oriented like the products.
     raw_out = _overscan_raw_path(out)
     ov_vis, ov_ir = _orient_pair(args, visible, ir if write_ir else None)
-    _write_image(ov_vis, raw_out, positive=args.positive, dpi=_axis_dpi(args, args.positive))
+    _write_image(ov_vis, raw_out, positive=args.positive, dpi=_axis_dpi(args, _turned(args)))
     print(f"wrote {raw_out} ({ov_vis.shape[1]}x{ov_vis.shape[0]}, full "
           f"overscan frame, visible)")
     if write_ir:
@@ -1726,7 +1802,7 @@ def _finish_dual_scan(args: argparse.Namespace, raw: bytes, width: int,
               f"overscan frame, IR channel)")
     del ov_vis, ov_ir
 
-    if slide:
+    if full_window:
         print("aperture coverage: not applicable (mounted-slide holder); the "
               "full overscan frame(s) above are the product")
         return None
@@ -1734,17 +1810,22 @@ def _finish_dual_scan(args: argparse.Namespace, raw: bytes, width: int,
     if not cov.verified:
         print(f"aperture coverage: NOT verified — {cov.reason}. Kept the full "
               f"overscan frame(s); no registered product written for this "
-              f"frame.{_offset_hint(cov, _position_offset(args))}", file=sys.stderr)
+              f"frame.{'' if slide else _offset_hint(cov, _position_offset(args))}",
+              file=sys.stderr)
         return cov
 
-    print(f"aperture coverage: VERIFIED (source: {cov.source}) — margins lead "
+    what = "IR, slide mount aperture" if slide else cov.source
+    print(f"aperture coverage: VERIFIED (source: {what}) — margins lead "
           f"{cov.leading_margin_mm:.3f} mm, trail {cov.trailing_margin_mm:.3f} mm")
-    vis_c = aperture_crop.crop_to_aperture(visible, cov, dpi=args.dpi)
-    ir_c = aperture_crop.crop_to_aperture(ir, cov, dpi=args.dpi) if write_ir else None
+    # A slide crop is padded (aperture_crop.crop_slide): an IR-dense picture
+    # edge may sit inside the lit run the edge finder found.
+    crop = aperture_crop.crop_slide if slide else aperture_crop.crop_to_aperture
+    vis_c = crop(visible, cov, dpi=args.dpi)
+    ir_c = crop(ir, cov, dpi=args.dpi) if write_ir else None
     _film110_hook(args, film110_state, frame, out, vis_c, ir_c)
     vis_c, ir_c = _orient_pair(args, vis_c, ir_c)
 
-    _write_image(vis_c, out, positive=args.positive, dpi=_axis_dpi(args, args.positive))
+    _write_image(vis_c, out, positive=args.positive, dpi=_axis_dpi(args, _turned(args)))
     print(f"wrote {out} ({vis_c.shape[1]}x{vis_c.shape[0]}, 16-bit RGB, "
           f"visible, aperture-registered)")
 
@@ -1789,6 +1870,11 @@ def _write_diag_sidecar(args: argparse.Namespace, scanner: Scanner, out: str,
                                "saturated_share": film["saturated_share"]}
             if not film["present"]:
                 sidecar["coverage"]["reason"] = "empty aperture"
+        if _is_slide(args):
+            # The slide crop's own check (aperture_crop.measure_slide_coverage).
+            sidecar["coverage"]["method"] = "slide-ir"
+            from . import aperture_crop
+            sidecar["coverage"]["crop_pad_mm"] = aperture_crop.SLIDE_CROP_PAD_MM
     elif _slide_spec(args) is not None:
         sidecar["coverage"] = {
             "applicable": False,
@@ -1810,6 +1896,9 @@ def _write_diag_sidecar(args: argparse.Namespace, scanner: Scanner, out: str,
         "dark_fallback": getattr(args, "dark_fallback", "strict"),
         "position_offset": _position_offset(args),
     }
+    if _is_slide(args):
+        sidecar["cli"]["holder"] = "slide"
+        sidecar["cli"]["slide_positive"] = bool(getattr(args, "slide_positive", False))
     # Per-pixel calibration data (device.Scanner.last_cal_data): only a
     # fresh calibration has any, and --no-cal-data skips it. Decided and
     # written BEFORE the sidecar so the sidecar records the outcome.
@@ -3927,10 +4016,22 @@ def _cmd_eject(args: argparse.Namespace) -> int:
     return _run_writing_session(body)
 
 
+def _print_reg31_notice(scanner: Scanner) -> None:
+    """Said once, after the first poll of `watch` / `buttons`, when reg
+    0x31 did not read at rest."""
+    value = scanner.reg31_first
+    if value is not None and not buttons.is_reg31_rest(value):
+        print(f"note: reg 0x31 reads 0x{value:02x}, not the rest value of the measured "
+              "layout (a button is held, or this unit's button register is laid out "
+              "differently); presses are decoded from the register only after rest "
+              "has been seen", flush=True)
+
+
 def _cmd_watch(args: argparse.Namespace) -> int:
     """Poll the buttons (reads only) and eject on the eject button.
     Presses are seen via the EP 0x83 interrupt and via reg 0x31 (Test
-    97). The start state is checked read-only up front so an unsafe
+    97); the register counts only after it has read at rest
+    (buttons.is_reg31_rest). The start state is checked read-only up front so an unsafe
     scanner is refused immediately instead of at the first button press;
     a failed eject ends the watch (the session is failed; a further
     press must not send anything). Only "eject" ever acts, and only
@@ -3940,9 +4041,13 @@ def _cmd_watch(args: argparse.Namespace) -> int:
         scanner.check_start_state()
         print("watching for button events (Ctrl+C to stop)", flush=True)
         previous: set[str] = set()
+        first = True
         while True:
             try:
                 pressed = scanner.poll_buttons(strict_interrupts=True)
+                if first:
+                    _print_reg31_notice(scanner)
+                    first = False
                 time.sleep(0.05)
             except KeyboardInterrupt:
                 # Idle wait interrupted: nothing was in progress.
@@ -3997,9 +4102,13 @@ def _cmd_buttons(args: argparse.Namespace) -> int:
             print("reading buttons (Ctrl+C to stop)", flush=True)
             end = None if args.duration is None else time.monotonic() + args.duration
             previous: set[str] = set()
+            first = True
             try:
                 while end is None or time.monotonic() < end:
                     pressed = scanner.poll_buttons()
+                    if first:
+                        _print_reg31_notice(scanner)
+                        first = False
                     for name in pressed:
                         if name not in previous:
                             print(f"{time.strftime('%H:%M:%S')} {name}", flush=True)
@@ -4035,7 +4144,8 @@ def build_parser() -> argparse.ArgumentParser:
         help="rotate output counter-clockwise (degrees)")
     p_scan.add_argument("--frame", type=int,
                         help=f"frame number, 1-{holder.DEFAULT.frames} "
-                             f"({holder.DEFAULT.name})")
+                             f"({holder.DEFAULT.name}); with --holder slide "
+                             f"the slide opening, 1-{holder.SLIDE.frames}")
     p_scan.add_argument("--frames",
         help="batch scan: comma/range spec of frames, e.g. '1-4' or '1,3'; "
              "output files get a -f<N> suffix per frame")
@@ -4053,6 +4163,23 @@ def build_parser() -> argparse.ArgumentParser:
              "session: 'strict' (default) stops the scan (CalibrationError, "
              "power cycle); 'default' uses the vendor's default AFE offset "
              "codes and records dark_b_fallback in the .diag.json")
+    p_scan.add_argument("--holder", choices=("strip", "slide"), default="strip",
+        help="which holder is loaded (default strip, unchanged). 'slide' is "
+             "the four-slide mounted-slide holder: --frame/--frames are its "
+             "openings 1-4, positioned on the measured grid (Test 84, "
+             "holder.SLIDE_FIDUCIAL); dual-light only (--ir, or any --dpi "
+             "but 3600); default --overscan 1.5; --positive refused. Keeps "
+             "the full overscan frame(s) and crops to the mount's aperture "
+             "found in the IR channel when coverage verifies (exit 4 "
+             "otherwise, as for strips). Run on one unit so far (test log, "
+             "Tests 121-123); experimental")
+    p_scan.add_argument("--slide-positive", action="store_true",
+        help="--holder slide only: write a positive (reversal) slide as a "
+             "positive -- the vendor orientation --positive uses (mirror + "
+             "rotate), applied to the visible and IR images alike, and NO "
+             "inversion: the values are the raw linear scan, no sRGB tag. "
+             "Negatives and strips are untouched (--positive is refused "
+             "with --holder slide)")
     p_scan.add_argument("--eject", action="store_true",
         help="eject the film magazine after the last frame")
     p_scan.add_argument("--dpi", type=int, default=3600, choices=SUPPORTED_DPIS,
@@ -4150,7 +4277,8 @@ def build_parser() -> argparse.ArgumentParser:
              "(default since 2026-09-17: 3.7-3.8 s vs verbatim's captured "
              "13.6-16.9 s; hardware-confirmed via the SANE backend's PARK "
              "program, docs/park-completion-analysis.md); verbatim replays "
-             "the captured op stream byte for byte, for A/B comparison")
+             "the captured op stream byte for byte except the vendor's scan "
+             "counter writes, for A/B comparison")
     p_scan.add_argument("--recalibrate", action="store_true",
         help="force a full dark/white/gain/shading calibration on every "
              "frame (today's behaviour). Default since 2026-09-17: reuse "
@@ -4465,7 +4593,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_dig.add_argument("--park", choices=("verbatim", "semantic"), default="semantic",
         help="PARK implementation: semantic (default since 2026-09-17, "
              "3.7-3.8 s, hardware-confirmed via the SANE backend) or "
-             "verbatim (replays the captured stream byte for byte)")
+             "verbatim (replays the captured stream byte for byte except "
+             "the vendor's scan counter writes)")
     p_dig.add_argument("--recalibrate", action="store_true",
         help="force a full calibration on every frame (today's behaviour) "
              "instead of reusing this roll's first successful plain-3600 "

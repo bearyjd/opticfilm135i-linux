@@ -154,6 +154,11 @@ struct RunResult {
     std::vector<PollRecord> polls;
     std::vector<ReadRecord> reads;
     std::size_t ops_done = 0;  // completed ops; ties a failure to "no transfer after it"
+    /* The poll that ended the run with OpsFailure::PollTimeout, `polls`
+       0 when none did. `polls` above only ever holds the sites that
+       settled, so without this a failed run's log would lose what its
+       last poll actually read. */
+    PollRecord timed_out{};
 };
 
 /** Tunable wait policy for PollDataReady/PollClass (2 s timeout;
@@ -548,14 +553,26 @@ std::vector<std::uint8_t> shading_table2_dual(const std::uint8_t* white, std::si
       shift_lines    the colour-line shift consumed on the host, R to B, at
                      this dpi: 24 * dpi / 3600 (the model's ld_shift at the
                      motor's base dpi, scaled as the core scales it);
-      delivered_lines frames[].delivered_lines (the frontend receives this,
-                     not image_lines - shift_lines recomputed; the ledger
-                     is authoritative; a consistency assertion checks the
-                     two agree and throws std::invalid_argument, fail-
-                     closed, if the wiring or the table generation is wrong);
+      stagger_lines  the lines consumed on the host by bringing the sensor's
+                     two pixel rows together: kRowStaggerLines at 7200 dpi,
+                     0 below;
+      delivered_lines frames[].delivered_lines less stagger_lines (the
+                     frontend receives this, not image_lines - shift_lines
+                     recomputed; the ledger is authoritative; a consistency
+                     assertion checks that the ledger value and image_lines
+                     - shift_lines agree and throws std::invalid_argument,
+                     fail-closed, if the wiring or the table generation is
+                     wrong);
       chunk_count    frames[].chunks, bulk reads of chunk_len, the last
                      one shorter when read_lines is not a multiple of
                      lines_per_chunk. */
+/** At 7200 dpi a line holds two rows of 3600 dpi pixels, half a pixel apart
+    across the film and this many lines apart along it: what an even pixel
+    shows on line y, its odd neighbours show on line y + 4. Measured in the
+    infrared and the visible lines of a vendor capture. The sensor table's
+    stagger_y (tables_sensor.cpp) is the same value for the pipeline. */
+constexpr unsigned kRowStaggerLines = 4;
+
 struct FrameGeometry {
     bool dual = false;
     unsigned width = 0;             // raw px read off the wire (profile.image_width)
@@ -567,16 +584,29 @@ struct FrameGeometry {
     unsigned read_lines = 0;
     unsigned image_lines = 0;
     unsigned shift_lines = 0;
+    unsigned stagger_lines = 0;
     unsigned delivered_lines = 0;
     unsigned chunk_len = 0;
     unsigned chunk_count = 0;
 };
+/** Which holder the frame number counts in, and so which of the two
+    frozen ledgers a profile carries is read: Strip is profile.frames[]
+    (six apertures, frames 1-6), Slide is profile.slides[] (the four-
+    opening mounted-slide holder, openings 1-4, dual profiles only; the
+    strip holder stays the default everywhere). Mirrors the driver's own
+    `--holder strip|slide` (of135i/holder.py: STRIP / SLIDE). */
+enum class HolderKind { Strip, Slide };
+
 /** Throws std::invalid_argument (before any use) if `frame` is outside
-    1-kFeedlFrameMax, or if the ledger's own invariant (delivered_lines +
-    shift_lines == image_lines) fails, the latter means frames[] and
-    this function's wiring have drifted apart, or the table generator's
-    output changed shape; either way, nothing has been written. */
-FrameGeometry frame_geometry(const Profile& profile, unsigned frame);
+    the holder (1-kFeedlFrameMax for the strip, 1-kFeedlSlideMax for
+    the slide holder), if the slide holder is asked of a profile with no
+    slide ledger (plain3600, profile.slides == nullptr), or if the
+    ledger's own invariant (delivered_lines + shift_lines == image_lines)
+    fails, the latter means the table and this function's wiring have
+    drifted apart, or the table generator's output changed shape; either
+    way, nothing has been written. */
+FrameGeometry frame_geometry(const Profile& profile, unsigned frame,
+                             HolderKind holder = HolderKind::Strip);
 
 // ------------------------------------------------- positioning, scanning and park
 
@@ -604,6 +634,15 @@ constexpr unsigned kFeedlPitch = 10760;
     two numbers equal by hand, the way both already mirror the driver's
     own frame count, its one authority on the same holder. */
 constexpr unsigned kFeedlFrameMax = 6;
+/** The mounted-slide holder's opening count: the largest opening number
+    feedl_for_frame()/frame_geometry() accept with HolderKind::Slide.
+    Four openings on a 62.6 mm pitch (Test 84, docs/slide-holder-
+    analysis.md), frozen per dual profile in profile.slides[] by
+    gen_sane_tables.slide_geom_entries() from the driver's own
+    holder.slide_dual_geometry(). Mirrors gl126.h's kSlideOpeningMax the
+    way kFeedlFrameMax mirrors kFrameMax (same reason, same rule: keep
+    the two equal by hand). */
+constexpr unsigned kFeedlSlideMax = 4;
 /** The largest FEEDL target this runner will ever hand to POSITION,
     independent of which frame number produced it, a second guard behind
     kFeedlFrameMax, so a bad FEEDL is caught however it was computed,
@@ -627,8 +666,28 @@ unsigned feedl_for_frame(unsigned frame);
     1-kFeedlFrameMax, or if that frame's end_hwdpi (the pass's furthest
     motor reach) or feedl exceeds kFeedlCeiling, the same travel ceiling
     the driver's own overscan_geometry() already checked, inherited
-    verbatim. */
-unsigned feedl_for_frame(unsigned frame, const Profile& profile);
+    verbatim.
+
+    With HolderKind::Slide the same from `profile.slides[frame-1]`
+    (opening 1-kFeedlSlideMax; a profile without a slide ledger is
+    refused), plus the slide path's own STRICTER travel bound, the one
+    the driver's slide_dual_geometry() applies and the strip path does
+    not: the commanded FEEDL plus the whole wire's travel,
+    slide_travel_end(), must also be inside kFeedlCeiling. Which of the
+    two ends (end_hwdpi, the model end; or FEEDL + wire travel) is the
+    true carriage extreme is not established from software, so the
+    slide path requires both (docs/holder-position-design.md, "the end
+    position is FEEDL + window travel"); opening 4 is the binding case,
+    175-311 steps inside the ceiling depending on the profile. */
+unsigned feedl_for_frame(unsigned frame, const Profile& profile,
+                         HolderKind holder = HolderKind::Strip);
+
+/** The slide path's travel end: `feedl + wire_lines x (7200/dpi) / 2`,
+    rounded up, in HWDPI steps. The same arithmetic as the driver's
+    holder.slide_travel_end() (the /2 is the dual profile's interleave:
+    two wire lines per step of travel at the profile's dpi). Pure
+    computation. */
+unsigned slide_travel_end(unsigned feedl, unsigned wire_lines, unsigned dpi);
 
 /** feedl split into its three POSITION injection bytes (hi/mid/lo,
     matching the driver's own feedl_hi/feedl_mid/feedl_lo, POSITION's

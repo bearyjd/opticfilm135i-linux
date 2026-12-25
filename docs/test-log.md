@@ -8900,3 +8900,637 @@ weaknesses of low-resolution cleaning, not of the change: specks inside
 the border halo next to the mount edge stay, and a thin scratch in the
 sky is only partly removed (the 5 px kernel scales to 1 × 1 at 600 dpi
 and cannot fill). Merged as `bd0a66f` on the owner's go.
+
+## 2026-11-07 — External report (issue #50): SANE v9 at 3600 dpi infrared on the second unit — load (one miss, then a load), the `ir3600` scan and the eject completed; all seven reg 0x100 gate polls found the engine running and waited 9–15 ms; ten blind cold loads at 4 ms vs 20 ms poll cadence, 4 of 5 vs 5 of 5, no difference claimed
+
+Not run by the owner. Reported by bearyjd on issue #50 (comment of
+2026-11-07, 21:54Z) with the load, scan and eject logs and the extracted
+`poll:` lines in a gist (no images, no capture); this entry is the
+owner's side reading those files. Hardware: bearyjd's unit and host (bare
+metal), slide holder, frame 4, the v9 tree plus bearyjd's logging patch
+0001 (`sane-backends 1.4.0.361-18bea9-dirty`, `SANE_DEBUG_GENESYS=4`).
+This is the run the entry of 2026-11-07 (600 dpi and plain 3600) left
+open: the `ir3600` profile, the one the Python driver's dual IR path
+uses. Scanner power-cycled before each load attempt, magazine loose in
+the slot, pushed in with one motion and left. Host clock 15:36–15:43.
+Exit codes were not captured; the scan log holds no error, warning,
+timeout or best-effort line; the load and eject logs end with the old
+harmless "Cannot open calibration for writing".
+
+| step | command | result |
+|---|---|---|
+| 3 (miss) | `scanimage -d $D -n --load-film` | cold start and jog completed, edge seen after 36 polls (~3.6 s, `last reg 0x101 0xf8`), settle 600 ms, then `load op 24 poll timed out: first 0xfc last 0xfc, 1071 polls, 4829 ms` (mask 0xfb, want 0xf0); the Read ops before it showed reg 0x100 = 0xf0, reg 0x101 = 0xf8; `magazine released -> failed`, nothing further sent, session blocked. The known signature of the entry of 2026-11-06 |
+| 3 (load, after a power cycle) | the same | edge seen after 55 polls (~5.5 s), settle 600 ms, op 24 `first 0xf4 last 0xf4, 1 polls, 1 ms`, op 38 `0xdd → 0xdc, 13 polls, 53 ms`, `magazine released -> loaded`, `reg 0x101 = 0xdc` |
+| 4 | `--source "Transparency Adapter Infrared" --mode Color --frame 4 --resolution 3600` | completed: `offset calibration, profile ir3600 frame 4`, shading tables 1A/1B (dark map, visible/IR lines) and 2A/2B (white uniformity, visible/IR lines), 15552 pairs each; POSITION to FEEDL 38828; `scan pass started (ir3600), line register 10624, 10624 raw lines`; 164,477,952 bytes delivered, a valid P6 (164 MB); `parked (2 waits recorded)`, `already at home` |
+| 5 | `scanimage -d $D -n --eject-film` | ejected: `eject op 9 poll: first 0xd9 last 0xf8, 209 polls, 938 ms`, `magazine unknown -> ejected` |
+
+**The gate polls.** Fourteen per scan as before: after each of the seven
+calibration acquisitions, reg 0x100 then reg 0x101, bit 0 clear wanted
+(`PollMasked`, 300 ms). The seven reg 0x101 polls settled at the first
+read (0xdc, or 0xd8 after `cal_shading_measure`), 1 poll, 0–1 ms. **All
+seven reg 0x100 polls found bit 0 set at the first read** and waited:
+
+| phase | ir3600: first → last, polls, ms |
+|---|---|
+| cal_dark_a | 0xf1 → 0xf0, 3, 10 |
+| cal_dark_b | 0xf1 → 0xf0, 3, 9 |
+| cal_white | 0xf1 → 0xf0, 3, 9 |
+| cal_gain_check_a | 0xf1 → 0xf0, 3, 9 |
+| cal_gain_check_b | 0xf1 → 0xf0, 3, 9 |
+| cal_shading_measure | 0xf3 → 0xf0, 4, 14 |
+| cal_shading_verify | 0xf3 → 0xf0, 4, 15 |
+
+Shortest 9 ms, longest 15 ms, between the 600 dpi (9–14 ms) and plain
+3600 (17–26 ms) figures of the previous entry on the same host. No poll
+timed out; no "the previous acquisition did not stop", no "dark_b is
+residual". Over the three v9 scans on this unit that is 21 of 21 reg
+0x100 gate sites that needed the wait (9–26 ms) and 21 of 21 reg 0x101
+sites that did not.
+
+**Calibration, this unit, frame 4, the three profiles:**
+
+| | 600 (prev. entry) | plain 3600 (prev. entry) | ir3600 (this run) |
+|---|---|---|---|
+| offset R/G/B | 0x10a/0x109/0x10a | 0x10a/0x109/0x10a | 0x10a/0x109/0x10a (slopes 19.64/19.86/19.86) |
+| gain R/G/B | 0x2a/0x21/0x26 | 0x2b/0x20/0x27 | 0x29/0x1f/0x26, one measurement |
+| gain check A / B (offset 0x80 / 0xff), R G B means | | | 48416 42016 46132 / 53932 46304 51216 |
+| POSITION | 7917 ms (FEEDL 38809) | 7913 ms (FEEDL 38806) | 7921 ms (FEEDL 38828) |
+| PARK | 10378 ms | 10269 ms | 10262 ms |
+
+Offsets identical across the three profiles and to the owner's (Test
+118), gains within two codes. Shading at ir3600: dark-map offsets 0..43
+(visible) and 0..58 (IR), gains 0x4000 flat; white gains 0x4787..0xffff
+(visible, mean 20200) and 0x6efa..0xffff (IR, mean 34778). The gain
+ceiling on the IR lines is the slide holder at frame 4 again (no slide
+profile in the backend, white reference read where the strip holder's
+would be), not a finding about the gate.
+
+**The load tally and a blind A/B (bearyjd's, 2026-11-07 afternoon).**
+With the two attempts above, five `--load-film` runs of v9 on this
+unit: three loaded, two missed. Afterwards bearyjd ran ten more cold
+loads blind: five on v9 and five on a variant polling status every
+20 ms instead of 4 ms (`poll_interval_ms`; the Python driver polls about
+every 20 ms during the homing moves, so the cold start makes ~420 reads
+per step against ~95 over the same ~1.9 s), in random order, power cycle
+before each load, same motion, builds unknown to him until the end.
+Result: 20 ms 5 of 5, v9 4 of 5; the one v9 miss had the same op 24
+signature (`first 0xfc last 0xfc`, 4832 ms, edge after 59 polls) with "a
+little stutter" on the load. His reading, and the owner's: no difference
+is shown at this size, and the stutter was also heard at the start of
+the session on v9 and not later on the same build, so the sound is not
+read as an effect of the code. Over everything on this unit v9 has
+loaded 7 of 10 times and missed 3. The 20 ms variant stays on his branch
+`ot135i-poll-cadence-experiment` and is not proposed for the merge
+request. He also offers a text-only branch `ot135i-v9-load-guidance`
+(an operator line in the log when the edge wait starts, a next step in
+the load failure message, a man page section; no timing or sequence
+change) for the next revision; held with his logging patch 0001.
+
+**Consequences.** v9 has now run on the second unit at all three
+profiles the Python driver uses in production (600, plain 3600, ir3600)
+plus load and eject, with every gate wait doing work and none timing
+out, and on the owner's unit at 600 and plain 3600 (Test 118). Nothing
+in v9 changes. Next: the owner pushes `wp3-gl126-submission-v9` to the
+merge request (`docs/sane-wp3-submission.md`). Open, unchanged from the
+entry of 2026-11-06: the op 24 miss ("transport ran, cassette not
+taken") on this unit, 3 of 10 here against the owner's rare misses; not
+a v9 question.
+
+## Test 121 — `scan --holder slide` on hardware (issue #70 step 1, bearyjd): four openings at 3600 dpi dual and opening 1 at 600 dpi, cardboard mounts
+
+Branch `upstream-pr-slides-cli`, head `323c850`, 2026-11-07, the contributor's
+unit. Slide holder with cardboard mounts of a few different brands, four
+openings. The scanner was idle-homed with the holder loaded, the watcher
+stopped and the app closed. One opening per run, looking at the result
+before the next.
+
+| opening | dpi | FEEDL | position s | park s | IR lit run along (mm) | lit centre vs frame centre (mm) |
+|---|---|---|---|---|---|---|
+| 1 | 3600 | 6255 | 1.6 | 3.8 | 34.24 | +0.22 |
+| 2 | 3600 | 24000 | 5.0 | 7.4 | 34.16 | -0.25 |
+| 3 | 3600 | 41745 | 8.5 | 10.9 | 34.20 | +0.01 |
+| 4 | 3600 | 59490 | 12.1 | 14.5 | 34.45 | -0.30 |
+| 1 | 600 | 6236 | 1.6 | 4.0 | 34.25 | +0.06 |
+
+**Result.** FEEDL matched the model for every opening. There were no poll
+timeouts in any run, and each run parked. The 3600 dpi scans took 43.8 to
+43.9 s. The IR lit aperture was centred within -0.30 to +0.22 mm along the
+transport, with no trend over the openings (no pitch drift); that is the
+same size as the load-to-load spread measured earlier (+-0.24 mm). Across
+the frame the lit width of opening 1 at 3600 dpi was 22.94 mm, centred
+within 0.1 mm. Opening 4, the one closest to the travel end (304 steps
+inside the ceiling at 3600 dpi), ran without a stall or an abnormal sound.
+Opening 1 at 3600 dpi wrote 5184 x 5824 overscan frames, visible and IR;
+at 600 dpi the frames are 976 x 876. The sidecar carries `holder: "slide"`
+and `coverage.applicable: false`. I judged all five scans fine.
+
+**Open.** Two start-up poll warnings (timed out after 0.3 s, continuing)
+appeared before calibration in the opening 1 run at 3600 dpi; they are not
+counted in `poll_timeouts`, and I do not know whether the strip path shows
+them on this unit. One load of cardboard mounts only.
+
+## Test 122 — the IR-keyed slide crop (issue #70 step 2, bearyjd) on real mounted slides
+
+Branch `upstream-pr-slides-ir-crop`, head `efaeb08`, 2026-11-07, the same
+unit and the same cardboard mounts as the entry above (several brands,
+slide holder, 3600 dpi dual).
+
+**The floor.** The IR lit run measured 34.16 to 34.45 mm over openings 1
+to 4 (34.24, 34.16, 34.20, 34.45). With the earlier 34.5 mm floor three
+of the four openings were refused (the safe failure: overscan kept, exit
+4); only opening 4 verified. That is why the floor is now 33.8 mm.
+
+**Opening 1 with the 33.8 mm floor, 3600 dpi dual.** Coverage VERIFIED,
+margins lead 3.567 mm, trail 3.208 mm. It wrote the overscan pair
+(5184 x 5824) and an aperture-registered pair of 5184 x 5289, visible and
+IR on the same grid. Inside the crop the lit aperture is 34.29 mm long,
+with 1.53 mm of mount at the lead end and 1.50 mm at the trail end (the
+1.5 mm pad), and no lit line touches either end of the crop. The plain
+run of the same opening measured the lit run at 34.30 mm, so nothing was
+cut. I judged the slide complete. Exit 0, no poll timeouts, FEEDL 6255.
+
+**Open.** Only opening 1 was re-run with the new floor; openings 2 to 4
+were not. One load of cardboard mounts only.
+
+## Test 123 — `--slide-positive` (issue #70 step 3, bearyjd) on a real mounted slide
+
+Branch `upstream-pr-slides-positive`, head `58431d7`, 2026-11-07, the same
+unit and cardboard mounts as the entries above. `scan --holder slide
+--frame 1 --dpi 3600 --ir --slide-positive`, floor 33.8 mm. Exit 0, no
+poll timeouts, FEEDL 6255.
+
+**Crop.** Coverage VERIFIED, margins lead 3.593 mm, trail 3.178 mm. The
+overscan pair is 5824 x 5184 (turned) and the cropped pair is 5291 x 5184.
+
+**Orientation.** A block-mean comparison (96 x 96) against the plain crop
+of the same opening shows that the positive crop equals the plain crop
+rotated 270 degrees and mirrored, correlation +1.000 (the other seven
+orientations 0.20 or lower). It is not inverted: mean level 6484 against
+6461 of 65535. The file is linear with no sRGB tag, so it looks dark in an
+ordinary viewer. Looking at the picture, the slide is upright and not
+mirrored.
+
+**Open.** One slide, one opening, one mount: I checked that it reads the
+right way round on this slide only, not on other slides or other mounts.
+The file is linear, not a display rendering.
+
+## 2026-11-08 — Test 124: the three slide steps on the owner's unit in one pass — `scan --holder slide --frame 1 --ir --slide-positive` on the PR #75 head: FEEDL 6255, crop VERIFIED on the IR channel (35.12 mm aperture), the slide whole and upright by eye
+
+Owner's unit, the PR #75 head (`603a969`, steps 1–3 of issue #70 merged
+forward), run from a worktree after the three suites (11, 14, 7 tests)
+and `release_check` FULL (800 passed, 0 skipped, with the built v9
+backend) had passed on that tree. Scanner woken from standby by a power
+cycle, cold start with "no re-seating", jog, load (`dc55`) through
+`tools/load_magazine.py`, then one opening. The slide: the owner's one
+mounted slide (Tests 84/85), a cardboard mount, in opening 1.
+
+| | value |
+|---|---|
+| command | `scan --holder slide --frame 1 --ir --slide-positive` (3600 dpi dual) |
+| exit, poll_timeouts, cr_mismatches | 0, 0, 32 |
+| gain / offset | R 0x2c G 0x20 B 0x26 / 0x10a 0x10a 0x10a |
+| geometry | FEEDL 6255, 731 chunks, 11696 wire lines, model margins lead 1.500 / trail 1.542 mm |
+| coverage | VERIFIED, source IR, method slide-ir, margins lead 3.208 / trail 2.753 mm |
+| aperture run | 35.12 mm (Test 85: 35.06 mm) |
+| files | overscan pair 5824x5184, cropped pair 5405x5184 (turned; 1.5 mm pad per side), sidecar `holder: slide`, `cli.slide_positive: true` |
+| wall clock | 83 s |
+| eject | ejected from the post-PARK state, normal |
+
+**Eye check (owner).** The whole slide is inside the crop with a thin
+band of mount on every side (the pad), sky up, the scene upright, not
+inverted (the file is linear, viewed through a levels-stretched preview).
+Across the frame the full 36.6 mm window is kept, mount above and below
+the ~23 mm picture: the lateral crop is the open item of #74. The IR
+channel shows dust and scratches only.
+
+**Mirroring.** Judged by the film itself: with the picture reading as in
+the preview, the mount's white side faced the viewer, and that side gives
+a sharp lamp reflection while the grey side feels matt and reflects
+diffusely (emulsion), so the preview is the right way round. That agrees
+with the contributor's check on his slide (Test 123). Which way the
+mount had sat in the holder was not noted, so a second pass was run with
+the same slide put in opening 1 **white side up** (toward the holder's
+open face): load, the same command, eject, all normal (exit 0,
+poll_timeouts 0, crop VERIFIED, margins lead 3.074 / trail 2.912 mm,
+cropped pair 5401x5184). A 96x96 block-mean comparison of the two crops
+(green channel) gives correlation 1.000 for the same orientation against
+0.933 mirrored left-right and -0.24 for the two flips, so the first pass
+had the slide the same way. **Insertion rule: the mount's white, shiny
+side (the film base) up toward the holder's open face, the matt
+emulsion side down; `--slide-positive` then reads the right way round.**
+The owner's unit and slide only; the contributor has been asked whether
+his slides sat the same way.
+
+*Addendum, 2026-11-08 evening.* The photographer who took the slide (in
+the 1960s) looked at the preview and its mirrored copy and confirmed
+that the preview is the right way round, so the orientation above is
+confirmed by someone who knows the scene, not only by the lamp-reflection
+test. The contributor replied the same day that his mounts sat with the
+branding up (issue #70), which on a cardboard mount is the front, the
+side the film base faces, and his pictures read the right way round.
+The README's wording is therefore "the branded or shiny side up".
+
+**The two start-up warnings.** The same two best-effort polls the
+contributor reported on his unit appeared here before calibration:
+`poll wv=0x018e wi=0x0122 timed out after 0.3s (last d855, want f855)`
+and `(last dc55, want fc55)`. They are the ready polls that stay
+best-effort by design (entry of 2026-09-15) and are not counted in
+`poll_timeouts`; the owner's strip logs show them too.
+
+**Result.** Steps 1–3 of C2 hold on the second unit they were run on;
+PRs #73, #74 and #75 were merged after this run. Open: the lateral
+crop, more mounts, the insertion rule on other mounts.
+
+## 2026-11-08 — External report (issue #70): the merged slide path on the second unit beyond opening 1 — two trays of cardboard mounts (7 of 7 occupied openings verified, the empty opening refused by the 37 mm bound), 7200 dpi opening 1 verified, `--overscan 0.5` verified on four openings
+
+Not run by the owner. Reported by bearyjd on issue #70 (comment of
+2026-11-08, 13:52Z), numbers only, no pictures; this entry is the
+owner's side reading that comment. Hardware: bearyjd's unit, the slide
+holder, cardboard mounts, the #75 code (his branch changes only the
+speed of host-side post-processing; wire, geometry and crop are the
+merged ones). Command: `scan --holder slide --frames 1-4 --dpi 3600 --ir
+--slide-positive`.
+
+| run | openings | result |
+|---|---|---|
+| tray 1, 3600 dpi | 1–4 | all VERIFIED, `poll_timeouts` 0, FEEDL 6255 / 24000 / 41745 / 59490; crop margins lead/trail 3.61/3.16, 3.17/3.64, 3.40/3.39, 2.94/3.57 mm; driver totals 55.9 / 62.1 / 69.3 / 76.3 s, scan pass 43.9–44.6 s; pictures judged fine by him |
+| tray 2, 3600 dpi | 1–3 | VERIFIED, margins 3.37/3.38, 3.52/3.24, 3.43/3.28 mm |
+| tray 2, 3600 dpi | 4 (empty) | NOT verified, as designed: `IR: lit run 38.07 mm is longer than a mount aperture (> 37 mm): an empty opening …`, exit 4, overscan kept, no crop |
+| 7200 dpi, opening 1 | 1 | FEEDL 6256, scan pass 174.6 s (driver 187.7 s), `poll_timeouts` 0, VERIFIED (3.59/3.16 mm), cropped pair 10573 x 10512 |
+| `--overscan 0.5`, 3600 dpi | 1–4 | all VERIFIED, smallest post-crop margin 1.94 mm against the 1.5 mm pad, scan pass 41.7 s (43.8 s at the default); default kept |
+
+Calibration ran on every opening (5.1–5.2 s each): no saving from one
+calibration per tray on the dual profile, as on strips.
+
+**Reading.** With the owner's Test 124 that is nine occupied openings on
+two units, all verified, margins 2.75–3.64 mm, and one empty opening
+refused by the upper bound, which had only been exercised on fixtures
+before. The 7200 dpi profile runs on the slide path with the same
+geometry (FEEDL 6256 vs 6255 at 3600, the profile's own rounding). The
+`--overscan 0.5` figures say the 1.5 mm default has about 1 mm of slack
+on these mounts; it stays, since the slack is what absorbs an off-centre
+mount (Test 84: 2.7 mm border).
+
+**Insertion rule.** His mounts sat with the written (branding) side up,
+and the pictures read the right way round with `--slide-positive`. On a
+cardboard mount the branding is normally on the front, the side the
+film's base faces, so that agrees with the owner's rule (white, shiny
+side up, Test 124) if his mounts follow that convention; he has not
+checked the film surface itself. The same evening he confirmed the
+branding-up placement and accepted "the branded or shiny side up" as
+the README wording; the owner's orientation was confirmed by the
+photographer the same day (Test 124 addendum).
+
+Open from his side: the lateral crop; plastic and glass mounts untried.
+
+## 2026-11-09 — Offline check, PR #86 (bearyjd): the slide-holder geometry tables for the SANE backend — 20 rows recomputed from `holder.slide_dual_geometry()`, entry for entry equal; opening 4 ends 175–311 steps inside FEEDL_CEILING on every dual profile
+
+No scanner contact. The contributor's change: `tools/gen_sane_tables.py`
+gains `slide_geom_entries()`, which freezes `holder.slide_dual_geometry()`
+for openings 1–4 of each dual profile into `<KEY>_SLIDES[4]` next to the
+strip `<KEY>_FRAMES[6]` (same `FrameGeom` fields), and `Profile` gains a
+`slides` pointer (the table on the five dual profiles, nullptr on
+plain3600). Nothing in the backend read the table at merge time; the
+holder option and the slide travel bound in the C++ were the owner's
+next step (below).
+
+Checked before the merge, on master `5f88a44`'s parent with the branch:
+all 20 rows recomputed from `holder.slide_dual_geometry()` on master and
+compared to the frozen table, equal entry for entry; the slide path's
+own bound (FEEDL + wire travel, `holder.slide_travel_end()`) inside
+`FEEDL_CEILING` for every row, opening 4 the binding one:
+
+| profile | opening 4 FEEDL | travel end | steps inside the ceiling (71490) |
+|---|---|---|---|
+| dpi600 | 59471 | 71231 | 259 |
+| dpi1200 | 59507 | 71315 | 175 |
+| dpi2400 | 59495 | 71183 | 307 |
+| ir3600 | 59490 | 71186 | 304 |
+| dpi7200 | 59491 | 71179 | 311 |
+
+(Figures from the compiled probe, `feedl 4 <profile> slide`, after the
+holder option landed; the PR's own check gave the same bounds.) Suites: `gen_sane_tables.py
+--check`, `test_sane_geometry` 8, `test_sane_ops` 52, `test_sane_mark`,
+`test_sane_install` all passed on the branch. Merged as `5f88a44`.
+
+## 2026-11-09 — Offline check, PR #83 (bearyjd): faster dust removal, TIFF writer and channel alignment — 8 identity tests against a frozen copy of the old code, release check 756 passed / 54 skipped; eye check on real frames pending
+
+No scanner contact. The contributor's change is confined to
+`of135i/image.py` (`remove_dust` plans the fill once for all three
+channels and reads the summed-area tables only at the masked pixels;
+`_box_blur` in slices with one allocation; `write_tiff16` streams the
+pixel block; `align_channels` copies once) plus the new suite
+`tests/test_postscan_perf.py`, registered in `tools/release_check.py`
+and `docs/offline-checks.md`. His own numbers (PR description): old and
+new byte-identical on synthetic frames and on real 3600/7200 dpi frames
+from his unit with injected specks (3.5 M and 15 M pixels changed, arrays
+and SHA-256 equal, TIFF bytes equal); `remove_dust` 18.2 s → 3.5 s at
+3600 dpi on a quiet machine.
+
+Run here on the merge head `706b378` (his branch with master merged, the
+only conflict CHANGELOG.md), in a fresh environment (Python 3, numpy
+2.5.3, pyusb, tifffile):
+
+| check | result |
+|---|---|
+| `tests/test_postscan_perf.py` | 8 passed (`_box_blur` and `remove_dust` bit for bit against the frozen reference, other dtypes, kernel list pinned to master's constants, empty mask, input untouched, `write_tiff16` hashes incl. zero-size arrays, `align_channels` input untouched) |
+| `tools/release_check.py --no-backend --allow-dirty` | 756 passed, 54 skipped, 0 failed (the skips are the backend group, no built `libsane-genesys.so` in that run) |
+
+A first run of the release check failed two suites (`test_recrop`,
+`test_film110_digitize`) on a missing `tifffile` module in the
+environment, not on the change; green after installing it. Merged as
+`e41f2e9`. Not done: the eye check on real frames from the owner's unit
+(the output is claimed and tested byte-identical, so this is a
+confirmation, not a condition), and real-frame identity at sensitivities
+other than 1.0, covered by the synthetic tests only. The eye check was
+done on 2026-11-10 (Test 126, below).
+
+## 2026-11-09 — Offline check: the SANE backend's `holder` option and the slide travel bound (issue #70, v10 item 2) against a built backend — option plumbing, session geometry from `slides[]`, refusals before any write; not run on hardware
+
+No scanner contact. The owner's side of the v10 slide path (the C++,
+kept in one hand per issue #70): `gl126_ops` gains `HolderKind`
+(Strip / Slide), `kFeedlSlideMax` (4) and `slide_travel_end()`;
+`frame_geometry()` and `feedl_for_frame()` take the holder (strip the
+default, so every existing caller is unchanged) and read `slides[]` for
+the slide holder, with the slide path's stricter FEEDL + wire-travel
+bound re-applied on the frozen values; `gl126.cpp` validates the holder
+and the opening in `validate_scan_request()` and `begin_scan()`, and the
+integration patch adds the `holder` option (string list strip / slide,
+strip the default, right before `frame` in the Film group) whose switch
+swaps `frame`'s range between 1–6 and 1–4 and pulls a higher frame down,
+announcing RELOAD_OPTIONS and RELOAD_PARAMS. The same POSITION program
+and the same move either way: only the FEEDL target and the window come
+from another ledger.
+
+Build: sane-backends `1d47d7c` with `sane/gl126-integration.patch`
+(applies cleanly) and the nine `sane/` files symlinked, `./configure
+--sysconfdir=/etc BACKENDS=genesys --disable-locking --without-gphoto2
+--without-v4l`, `make -C backend libsane-genesys.la`: 0 compiler
+warnings. `make -C testsuite/backend/genesys check`: PASS 1/1.
+
+| suite | result | what the new tests pin |
+|---|---|---|
+| `test_sane_magazine` | 43 passed (42 + 1) | through the real `sane_control_option` path: strip 1–6 ↔ slide 1–4, frame 6 → 4 on the switch with RELOAD_OPTIONS \| RELOAD_PARAMS, frame 5 with the slide holder clamped to 4 by SANE core (INEXACT), an unlisted holder value INVAL from core, re-sending the current value announces nothing; the Film group order magazine, load-film, eject-film, check-status, holder, frame, all inactive on GL124 |
+| `test_sane_open_params` | 8 passed (7 + 1) | `calculate_scan_session` with the slide holder sizes ir3600 and dpi600 openings 1 and 4 from `slides[]` (delivered lines equal to `slide_geom_entries()`), the strip request unchanged, and plain3600 + slide holder answers with the strip geometry instead of throwing (the refusal is sane_start's) |
+| `test_sane_geometry` | 10 passed (8 + 2) | the compiled slide path against `slide_geom_entries()` for all 20 profile × opening entries, `gl126::slide_travel_end` == `holder.slide_travel_end` and inside the ceiling (opening 4: 175–311 steps), openings 0/5 and the slide holder on plain3600 refused with the named reason, strip 1–6 unchanged; `validate_scan_request` still precedes the first read and the first write |
+| `test_sane_ops` | 52 passed | unchanged |
+| `test_sane_calibration_cache` | 6 passed | unchanged |
+| `tools/release_check.py --allow-dirty` (backend found via `SANE_BACKENDS_DIR`) | FULL VERIFICATION PASSED: 814 passed, 0 skipped | every suite, every test, the backend group included |
+
+Not done here: hardware. The owner's unit ran it the same evening
+(Test 125, below); the contributor's run is pending. `sane/wp3-package/`
+stays at v9.
+
+## 2026-11-09 — Test 125: the SANE backend's slide path on hardware (owner's unit) — `scanimage --holder slide`, load, opening 1 (the owner's slide) and opening 4 (empty) at 600 dpi, eject: FEEDL 6236 and 59471 as tabled, no poll timeouts, both openings whole inside the window
+
+Owner's unit, the backend built from master `c77c4fb` (PR #87 merged)
+on sane-backends `1d47d7c` with the integration patch, installed with
+`tools/sane_install.sh install` (status afterwards: installed library
+identical to the build). `scanimage -A` lists `--holder strip|slide
+[strip]` before `--frame`. Scanner cold (`reg 0x01 = 0x00`), the
+magazine loose in the well, the owner's one mounted slide (Tests 84/85,
+124) in opening 1, openings 2-4 empty. Every step from a real terminal
+with `SANE_DEBUG_GENESYS=4`.
+
+A false start first: `scanimage -L` found no genesys device and the
+driver's `status` could not read EP 0x83 (`Resource busy`); the
+interface was claimed by the Windows VM. Released from the VM, nothing
+power-cycled; `status` then read `reg 0x01 = 0x00` again and the run
+below followed.
+
+| step | command | result |
+|---|---|---|
+| load | `scanimage -n --load-film` | cold start, jog, `unknown -> released`; magazine out and in, edge seen after ~4.4 s, `released -> loaded` (`reg 0x101 = 0xdc`) |
+| opening 1 | `scanimage --holder slide --frame 1 --resolution 600 --format tiff` | `positioning to slide opening 1 (FEEDL 6236)`, budget 4842 ms, POSITION done in 1372 ms; scan pass 10 301 760 raw bytes; PARK 3900 ms |
+| opening 4 | same, `--frame 4` | `positioning to slide opening 4 (FEEDL 59471)`, budget 42 707 ms, POSITION done in 12 062 ms; line register 1960, 1960 raw lines, 10 301 760 bytes; PARK 14 588 ms |
+| eject | `scanimage -n --eject-film` | eject poll 937 ms, `ejected` |
+
+Both FEEDL values are the `DPI600_SLIDES` entries; opening 4 is the
+binding case of the slide travel bound (FEEDL + wire travel 71 231,
+259 steps inside FEEDL_CEILING 71 490). No poll timeouts, no
+exceptions; the only other log lines are the known harmless
+"Cannot open calibration for writing" at `sane_close` and the PARK
+read-backs that differ from the capture (`captured 0x00`), the same in
+both scans. No abnormal sound reported.
+
+Images (876 x 976, RGB16, the whole overscan window, no crop in the
+backend, submission limitation 2), looked at on screen: opening 1 shows
+the whole slide, the mount's aperture with mount on every side and a
+margin beyond it; opening 4 shows the empty aperture as a lit rectangle
+with all four edges inside the window. Transport only: no crop, no
+colour judgement.
+
+Verdict: the backend's slide path (issue #70, v10 item 2) is
+HARDWARE-VERIFIED on one unit at 600 dpi, openings 1 and 4. Not run:
+openings 2-3, the other dual profiles (3600 IR, 1200, 2400, 7200), the
+contributor's unit (item 4, the build named in issue #70).
+
+## 2026-11-10 — Test 126: eye check after PR #83 (owner's unit) — one 135 colour frame at 3600 dpi dual (IR, dust removal on), master `4efb5bc`: whole frame, no banding, planes aligned, no patchy fills; accepted by the owner
+
+Owner's unit, master `4efb5bc` (PR #83 merged). Scanner cold
+(`reg 0x01 = 0x00`); `status && load`: cold_init with the loader sensor
+set ("no re-seating"), jog and load at the captured status words
+(`f855`, `f455`, `dc55`). Then
+`scan --frame 1 --ir --positive --rotate 90`: FEEDL 6538, 670 chunks,
+10720 wire lines, aperture coverage VERIFIED from IR (margins lead
+0.640 mm, trail 0.876 mm), 5184 x 5122 aperture-registered output.
+Diag: `warmup_attempts=1`, `poll_timeouts=0`, `cr_mismatches=11`,
+`no_clean` false. The two best-effort 0.3 s setup polls at session
+start timed out as in earlier logs.
+
+Eye check by the owner (image rotated a further 90 degrees offline for
+viewing): whole frame, no banding, planes aligned, dust removed with no
+patchy fills. The visible margin on the trailing side (the inter-frame
+gap) is the designed overscan, not a change from PR #83.
+
+Verdict: PR #83 confirmed on a real frame from the owner's unit. Not
+done: other dpi and sensitivities on hardware (covered offline only).
+
+## 2026-11-15 — External report (issue #70): the SANE backend's slide path on the second unit — load, opening 1 and opening 4 at 600 dpi, eject: FEEDL 6236 and 59471 as tabled, both passes complete, no poll timeouts
+
+Not run by the owner. Reported by bearyjd on issue #70 (comment of
+2026-11-15, 22:19Z) with log excerpts; this entry is the owner's side
+reading that comment. Hardware: bearyjd's unit, the slide holder with
+cardboard mounts in openings 1–3, opening 4 empty. Build: master
+`4efb5bc` on sane-backends `1d47d7c` with the integration patch, the
+same backend code as Test 125; run through `LD_LIBRARY_PATH` and
+`SANE_CONFIG_DIR` (the install route is blocked on his immutable
+desktop), scanner cold, `SANE_DEBUG_GENESYS=4`.
+
+| step | result |
+|---|---|
+| load | cold start, jog, `unknown -> released`; edge seen after ~5.3 s, `released -> loaded` (`reg 0x101 = 0xdc`) |
+| opening 1 | `positioning to slide opening 1 (FEEDL 6236)`, budget 4842 ms; scan pass 1960 lines, 10 301 760 raw bytes; PARK 3957 ms |
+| opening 4 | `positioning to slide opening 4 (FEEDL 59471)`, budget 42 707 ms; scan pass 1960 lines, 10 301 760 raw bytes; PARK 14 645 ms |
+| eject | eject poll 939 ms, `ejected` |
+
+The same FEEDL values, budgets, line counts and byte counts as Test 125
+on the owner's unit; PARK within 60 ms of it. No poll timeouts.
+
+One line Test 125 did not have: at the start of opening 1,
+`sane_start_impl: got exception: Incorrect std::array size to
+deserialize` while reading the calibration cache file, written on
+2026-11-06 by an older build on his side. Harmless: GL126 always
+calibrates and never restores the cache, the exception is caught in
+`sane_start`, the scan carried on, and the file was rewritten after
+opening 1 (opening 4 had no such line). Nothing serialized into the
+cache file changed in `sane/` between 2026-11-06 and `4efb5bc`, so the
+old file was most likely written by a different build.
+
+Verdict: the backend's slide path (issue #70, v10 item 4) has run on
+both units at 600 dpi, openings 1 and 4. Not run: openings 2–3, the
+other dual profiles.
+
+## 2026-12-24 — Test 127: the SANE backend at 7200 dpi with the pixel-row correction (v11) on hardware (owner's unit) — `scanimage`, load, frame 1 at 7200 dpi Color, eject: 10512 x 10660 px, 1 351 254 528 raw bytes, no poll timeouts, even and odd columns in register (lag 0 in R, G and B); first attempt killed by the kernel while reading a calibration cache file from another build, before any device I/O
+
+Owner's unit, a 135 colour negative strip in the strip holder. Backend:
+sane-backends worktree `wp3-gl126-submission-v11` (`06c90d3ac`, v10 plus
+"genesys: GL126, bring the two pixel rows together at 7200 dpi"), NOT
+installed: run through `LD_LIBRARY_PATH` pointing at its
+`backend/.libs`, with `SANE_DEBUG_GENESYS=4`. `SANE_DEBUG_DLL=3` and
+`LD_DEBUG=libs` confirmed before the run that `scanimage` loads that
+`libsane-genesys.so.1` and not the installed one. The device was named
+with `-d genesys:libusb:001:007` (a webcam is listed first on this
+host). Scanner cold (`reg 0x01 = 0x00`), magazine loose in the well.
+
+**First attempt, a false start.** `scanimage --frame 1 --resolution 7200
+--mode Color --format tiff` logged nothing after `sane_start_impl:
+Calibration filename set to` and was killed by the kernel's OOM killer
+104 s later with 58 GB resident. No scan I/O had happened: the driver's
+`status` read `reg 0x01 = 0x22` afterwards and the magazine was still
+loaded. Cause: `~/.sane/plustek-opticfilm-135i.cal`, written on
+2026-11-09 (Test 125) by the installed build, which sits on
+sane-backends `1d47d7c`. Upstream serialized one more field in the
+cache's `SetupParams` (`exposure_lperiod`, added in `879693668`) between
+January and October 2026 and reverted it in `675c285e0` without a change
+of `CALIBRATION_VERSION` (32 in both). `1d47d7c` is inside that window,
+v10 and v11 are after it, so they read the old file one field out of
+step. No tagged upstream release contains the field. Reproduced without
+hardware: the test-mode probe at 7200 dpi with a copy of the file and a
+6 GB address-space limit logs `could not allocate memory:
+std::bad_alloc` from `read_calibration`, caught in `sane_start`; without
+a limit the allocation is what the kernel killed. The same class of
+event as the caught `Incorrect std::array size to deserialize` in the
+external report of 2026-11-15, with a worse outcome. Not specific to
+v11 or to 7200 dpi: any build after the revert reading a file from a
+build inside the window. The file was moved aside (kept with the test
+data), and the file v11 wrote after the run was moved aside too, since
+the installed build would read that one out of step in turn.
+
+**The run.**
+
+| step | command | result |
+|---|---|---|
+| load | `scanimage -n --load-film` | cold start, jog, `unknown -> released`; magazine out and in, edge seen after ~4.1 s, `released -> loaded` (`reg 0x101 = 0xdc`) |
+| frame 1 | `scanimage --frame 1 --resolution 7200 --mode Color --format tiff` | calibration 7.7 s (offset codes 0x010a/0x0109/0x010a, gain codes R 0x2b G 0x20 B 0x26 after 1 measurement); `10512 x 10660 px delivered from 21424 raw lines (the visible lines)`; `positioning to frame 1 (FEEDL 6539)`, budget 4842 ms, POSITION done in 1432 ms; scan pass 158.9 s, 1 351 254 528 raw bytes read; parked 3.8 s after the pass |
+| eject | `scanimage -n --eject-film` | eject poll 940 ms, `ejected` |
+
+FEEDL 6539 is the `dpi7200` frame 1 ledger entry; the line register
+21424 and the byte count are the ledger's. The frontend received
+10660 lines, 4 fewer than v10's 10664, the lines the correction
+consumes. No poll timeouts, no exceptions other than the known harmless
+"Cannot open calibration for writing" at `sane_close` after load and
+eject; the read-backs that differ from the capture are logged as
+before. No abnormal sound reported. The estimate for the pass was
+"a little over 4 min" (from the Python driver's run of 2026-09-10); from
+the start of calibration to parked it took 2 min 53 s.
+
+**The pixel rows.** Measured on the delivered TIFF: for 36 tiles of
+about 1040 x 1026 px per channel, the mean absolute difference between
+the even columns and the mean of their odd neighbours, with the odd
+columns displaced by -8..+8 lines. The minimum is at 0 lines in R, G
+and B (442.7 / 312.1 / 343.5 counts at 0 against 779 / 528 / 486 at
++4 and the same within 3 counts at -4). Looked at on screen at 500 %:
+the picture's edge against the holder and edges inside the picture are
+smooth; the same crop with the odd columns put back 4 lines off shows
+the comb. That comparison half is a simulation from this scan's data,
+not a v10 scan. The whole frame lies inside the delivered window.
+
+Verdict: v11's pixel-row correction is HARDWARE-VERIFIED on one unit:
+7200 dpi, strip holder, frame 1, the visible lines (`Transparency
+Adapter`). The owner looked at the comparison crops (the
+picture's edge and a dust speck, shown as positives at 500 %) and saw
+the comb in the simulated half and smooth edges in the delivered one.
+Not run: the infrared source at 7200 dpi through the same step,
+frames 2-6, the slide holder at 7200 dpi with v11.
+
+## 2026-12-24 — Test 128: the park without the two scan counter writes on hardware (owner's unit) — SANE: load, frame 1 at 3600 dpi, frame 2 at 600 dpi, eject; after a power cycle the Python driver: load, frame 1 at 3600 dpi, frame 2 at 3600 dpi with infrared, eject: every park completed and every following step worked, no poll timeouts in the scans, no difference in sound
+
+Owner's unit, a strip in the strip holder. Two halves, each on a build
+that sends neither of the two `wValue 0x8b` writes (the vendor's scan
+counter) in PARK.
+
+**SANE half.** Backend built from sane-backends worktree
+`wp3-gl126-submission-v12` (`a31a4585b`, v11 plus "genesys: GL126, do
+not write the scan counter when parking"), NOT installed: run through
+`LD_LIBRARY_PATH` with `SANE_DEBUG_GENESYS=4`; `SANE_DEBUG_DLL`
+confirmed that this library was the one loaded. The library's version
+banner reads `1.4.0.365-06c90d` (v11): the version string is from the
+build directory's configure step and was not regenerated. The library
+itself was built after the v12 commit, and the park program in the logs
+has v12's op numbering. Scanner idle-homed after the eject of Test 127
+(same power-on).
+
+| step | command | result |
+|---|---|---|
+| load | `scanimage -n --load-film`, magazine pushed in to the stop | an `ejected` mark from the earlier process applies, no jog; edge seen after ~6.5 s; `loaded` (`reg 0x101 = 0xdc`) |
+| frame 1 | 3600 dpi Color (plain profile) | `positioning to frame 1 (FEEDL 6562)`, POSITION done in 1440 ms; 120 963 348 raw bytes; park poll 3777 ms |
+| frame 2 | 600 dpi Color (dual profile) | `positioning to frame 2 (FEEDL 17272)`, POSITION done in 3588 ms; 9 786 672 raw bytes; park poll 6005 ms |
+| eject | `scanimage -n --eject-film` | eject poll 943 ms, `ejected` |
+
+No poll timeouts. The calibration cache file written by the v12 run was
+moved aside afterwards, as in Test 127.
+
+**Python half, after a power cycle.** Driver from this project's branch
+at commit `3f85b12` (the park change on top of `7983f0b`; the branch was
+later rebased onto `cf26368`, where the same park commit is `0210fc2`;
+the run did not include that merge's button decoding change), default park mode (`semantic`).
+
+| step | command | result |
+|---|---|---|
+| load | `of135i status`, `tools/load_magazine.py` | first call refused with "no magazine present in the slot (loader sensor clear)" before any write (the magazine was not yet in the well); second call: cold start, jog, reinsert, load, status `dc55` |
+| frame 1 | `of135i scan --frame 1`, plain 3600 dpi | FEEDL 6562; gain R 0x2d G 0x20 B 0x26, offsets 0x010a x3; 120 963 348 raw bytes; park 3.77 s; `poll_timeouts` 0; coverage VERIFIED, margins lead 0.571 mm, trail 0.988 mm |
+| frame 2 | `of135i scan --frame 2 --ir`, dual 3600 dpi | FEEDL 17291; gain R 0x2c G 0x21 B 0x27, offsets 0x010a/0x0109/0x010a; 332 937 216 raw bytes; park 5.82 s; `poll_timeouts` 0; coverage VERIFIED (infrared), margins lead 0.732 mm, trail 0.850 mm |
+| eject | `of135i eject` | `ejected` |
+
+In both scans' sidecars `park_waits` shows neither wait timed out and
+Wait B last read `f855`: frame 1 Wait A 0.004 s, Wait B 3.70 s; frame 2
+Wait A 0.004 s, Wait B 5.75 s. The best-effort polls before calibration
+warned and continued, as usual.
+
+**Images and sound.** Both frames of each half lie whole inside the
+delivered window (looked at on screen by the maintainer's tooling, not
+an eye acceptance by the owner). The owner listened at every pass end
+and reported no difference in sound.
+
+**What this shows and does not.** The park completes, and the next
+positioning, scan and eject work, without the two writes: in both park
+variants (with and without the `0x19` write), in the SANE backend and in
+the Python driver's `semantic` mode. Not run: the Python `verbatim` park
+mode; resolutions other than plain 3600 and dual 600 (SANE) and plain
+and dual 3600 (Python). The run cannot show anything about the counter
+itself: this unit's counter is already past the values that used to be
+replayed.
+
+## 2026-12-24 — Correction to Test 112: the measured edges do not rule out the fixed-start hypothesis
+
+Test 112 says of the measured edges: "That matches neither hypothesis
+the gate was built on (centre: start 1 227; fixed start: start 17 525)."
+That sentence is wrong as written. Recomputed from the same sweep data:
+the aperture edges repeat every 10 760 motor units, so the data cannot
+tell a read start of about 6 590 from one of about 17 350. A start at
+the fixed-start hypothesis, 17 525, predicts all eight measured edges to
+0.2–0.7 mm with no free parameter (the complete lit runs are then
+apertures 3–5, not 2–4; the finder reported the aperture identity as
+unresolved). The 6 590 figure, and with it "19 mm late" in the entry's
+heading, is therefore one of two readings.
+
+Timing (95.3 s in total against an 80 s pass) excludes a 57 mm back-step
+at scan cadence; a fast one is not excluded.
+
+Still unexplained under either reading: the displaced magazine and the
+stalled PARK. The black-and-white sweep stays withdrawn. Entries already
+written are left as they are. The question was raised by reading the
+protocol notes of
+[sasha-nordiclab/optiscan135](https://github.com/sasha-nordiclab/optiscan135);
+the recomputation is from this project's own data.

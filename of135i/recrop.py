@@ -93,6 +93,7 @@ class RecropSettings:
     source: str             #: "sidecar" or "arguments"
     position_offset_mm: float = 0.0   #: --position-offset the frame was scanned with
     position_offset_assumed: bool = False  #: the sidecar did not say; 0 is assumed
+    slide: bool = False     #: written by `scan --holder slide` (refused)
 
 
 def settings_from_sidecar(sidecar: Path) -> RecropSettings | None:
@@ -114,9 +115,10 @@ def settings_from_sidecar(sidecar: Path) -> RecropSettings | None:
     assumed = (isinstance(recorded, bool) or not isinstance(recorded, (int, float))
                or not math.isfinite(recorded))
     offset = 0.0 if assumed else float(recorded)
+    slide = cli.get("holder") == "slide" or d.get("holder") == "slide"
     return RecropSettings(dpi=int(cli["dpi"]), rotate=int(cli.get("rotate") or 0),
                           positive=positive, source="sidecar",
-                          position_offset_mm=offset, position_offset_assumed=assumed)
+                          position_offset_mm=offset, position_offset_assumed=assumed, slide=slide)
 
 
 def _is_slide_sidecar(sidecar: Path) -> bool:
@@ -224,6 +226,13 @@ def recrop(name: str | Path, *, min_margin_mm: float = 0.15,
             f"{paths.overscan} is a mounted-slide frame: the overscan pair is "
             f"the product (there are no strip crossbars to crop from)")
     side = settings_from_sidecar(paths.sidecar)
+    if side is not None and side.slide:
+        raise RecropError(
+            f"{paths.overscan} is a mounted-slide scan (`scan --holder slide`, "
+            f"its sidecar says holder: slide): recrop uses the strip holder's "
+            f"coverage check, not the slide crop, so it would not find or would "
+            f"misplace the mount's aperture; nothing was written. Scan the "
+            f"slide again with --holder slide")
     if side is not None and side.positive:
         raise RecropError(
             f"{paths.overscan} was written by `scan --positive` (or its sidecar "

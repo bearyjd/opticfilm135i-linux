@@ -170,20 +170,24 @@ SCENARIOS = {
 
 #: Recorded from the unmodified driver (fork master 2da5158), including
 #: the MULTI_READ entries (recorded by running this file against a clean
-#: export of that commit).
+#: export of that commit). The scan entries were retaken at the merge of
+#: upstream v0.2.13, when the park stopped sending the two scan counter
+#: writes (wValue 0x8b): dropping exactly those two from each log of the
+#: tree before the merge (402803a) gives these digests; every entry
+#: without a park is unchanged.
 BASELINE = {
     'cold_move_times_out': ('6f464b5fdeae465e9c8cebd6ed0bdaa32a7810710f9c031e5b58faddcef580f7', 49),
-    'dual_ir_frame1': ('521ac284f6538a1b4de1316f17014b3b2a18d599e6130927d2f2daaa08fe3500', 24164),
+    'dual_ir_frame1': ('680d64055a364eddd247695d7ee44a7062851fe0b90211ac4e4d571cc2d91680', 24162),
     'eject_completes': ('076cdba7eb651025b055d4e0e1cb0685e583e669127bec6dbe2032b718e0ab84', 16),
     'eject_sensor_clear': ('4b8b9196a550c8201b36667abe79c9d73ca24ecb4f29c167cbdda9d32579efab', 2),
     'eject_times_out': ('076cdba7eb651025b055d4e0e1cb0685e583e669127bec6dbe2032b718e0ab84', 16),
-    'plain_3600_frame1': ('bdb210aa37a02eed88fcd9fdc5db34ffef504e2c84e0135fefc3837331659e06', 9789),
-    'slide4_1200': ('4b8c1dc6b3accc93590c7036c1c0b0af81ac2cdcc290809e773cb5a9e260a0cb', 4737),
+    'plain_3600_frame1': ('3d9d8b14fcab0222db1183e188f1cedd9a5ead1aa56bf5537380fc94807afff3', 9787),
+    'slide4_1200': ('89f318f96919774635033f17d167eb5e530eade4a1f35a4708e9a109afe46eb3', 4735),
     'multi_cold_init_busy_then_done': ('b4cd53d161b3b91276f10d698b3b1e98482ad32c33ecdfe4d8c8c186a5e99521', 289),
     'multi_cold_move_times_out': ('4c56b4d3e26114f724aa3c18edb3b4512b1174d7fffcc89eed9890b0d1591009', 477),
     'multi_eject_busy_then_idle': ('59f1e392fbffb45f660d8c5dfe8efe4cb2e779d297838dd0b4f55b0211f2a654', 21),
     'multi_eject_times_out': ('242542c90cd77d7ca7d6069eb7a3e90fe028bb1d48d782b904f119d60f93eb98', 265),
-    'multi_plain_3600_frame1': ('35c2d719b5567955463a5b32ce49b49300277e7fa2ac0c854fe220fbef85f729', 10083),
+    'multi_plain_3600_frame1': ('e72feab17759d9f1d61e9b56de9f683e19b4fa538782c648d7be9a55f6bcb3b5', 10081),
 }
 
 
