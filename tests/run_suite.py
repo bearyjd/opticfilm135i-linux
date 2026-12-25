@@ -14,7 +14,8 @@ import sys
 
 # pytest-style suites (no __main__ of their own): run through pytest and print
 # the "N tests passed" line tools/release_check.py classifies.
-PYTEST_SUITES = ("test_cold_homing_rounds", "test_diag_readback_regs",
+PYTEST_SUITES = ("test_cold_homing_rounds", "test_vendor_cold_start",
+                 "test_diag_readback_regs",
                  "test_load_probe", "test_replay_harness")
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
