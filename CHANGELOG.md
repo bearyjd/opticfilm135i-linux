@@ -6,6 +6,12 @@ one exists; "offline" means implemented and tested without the scanner.
 
 ## Unreleased
 
+- **Opt-in `of135i load --vendor-start`** (`Scanner.vendor_cold_start()`).
+  EXPERIMENTAL and unverified on hardware. On a cold scanner it runs the
+  app-start jog once (3 motor moves) instead of three homing rounds plus
+  that jog (12), as the vendor app does in recorded start-ups. Same tables
+  and strict completion polls as before; stops before any move if the holder
+  sensor reads clear after the register table. Default traffic is unchanged.
 - **Merged upstream v0.2.11; `--position-offset` composes with `scan
   --slides`.** The per-unit offset is applied on top of the selected
   holder's nominal position, for slides exactly as for strips:

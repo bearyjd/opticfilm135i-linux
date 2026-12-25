@@ -2351,6 +2351,65 @@ class Scanner:
             self.session.arm_after_cold_init(val01)
             log.info("cold_init: complete, reg 0x01 = %#04x -- session armed", val01)
 
+    def vendor_cold_start(self) -> None:
+        """EXPERIMENTAL, unverified on hardware, motor-affecting, opt-in
+        (``of135i load --vendor-start``): start a cold scanner with ONE
+        app-start jog (three moves) instead of cold_init()'s three homing
+        rounds followed by that same jog (twelve moves).
+
+        Everything sent is already in the shipped load flow: tables_load.
+        OPEN, then tables_load.JOG. Only cold_init() before them is left
+        out. In vendor-app traffic recorded on one unit after a power-on
+        with a holder in the slot, the app wrote its register table and
+        ran one jog; the older capture cold_init() is modelled on shows
+        three (docs/load-analysis.md, "One jog at power-on").
+
+        Stops before any motor move unless the loader sensor still reads
+        set after the register table: with a displaced holder the vendor
+        runs a re-seating traverse first, which only cold_init() has. The
+        jog's own completion polls are strict, as always. The session is
+        armed only after the jog has completed and reg 0x01 reads idle.
+        Any failure is final; a power cycle and the ordinary load follow.
+        """
+        from . import tables_load
+        self.check_start_state()
+        if (self.session.state is not SessionState.COLD or self.session.cold_init_done
+                or self.session.operations_started):
+            raise OperationNotAllowedError(
+                "vendor_cold_start() is only permitted as the first operation on a cold "
+                f"scanner (reg 0x01 = 0x00); session is {self.session.state.value}. "
+                f"{safety.NO_COMMANDS_SENT}",
+                observed=self.session.start_reg01, session=self.session.snapshot())
+        # "cold_init" is the one operation the safety session lets write to
+        # a cold scanner; this is a variant of it, not a second exemption.
+        with self._operation("cold_init", cold_ok=True):
+            log.info("vendor_cold_start: register table, then one app-start jog")
+            self.session.phase = "vendor_cold_start:open"
+            self._run_phase(tables_load.OPEN)
+            self._vendor_open = True
+            word = self.io.read_status_word()
+            if not word & 0x0800:
+                raise OperationNotAllowedError(
+                    f"vendor_cold_start: the loader sensor reads clear (status {word:#06x}) "
+                    "after the register table, so the holder may be displaced. No motor "
+                    "move was started. Power-cycle, then run the ordinary `of135i load`.",
+                    session=self.session.snapshot())
+            self.session.phase = "vendor_cold_start:jog"
+            self.jog_magazine()
+            self.session.phase = "vendor_cold_start:verify"
+            val01 = self.io.read_reg(0x01, strict=True)
+            if val01 != safety.REG01_IDLE:
+                self.session.refuse(
+                    f"vendor_cold_start completed but reg 0x01 = {val01:#04x} instead of "
+                    f"{safety.REG01_IDLE:#04x}", val01)
+                raise UnsafeStartStateError(
+                    f"vendor_cold_start completed but the scanner reads reg 0x01 = "
+                    f"{val01:#04x}, not the expected idle state {safety.REG01_IDLE:#04x}. "
+                    f"No further commands were sent. {safety.POWER_CYCLE_INSTRUCTION}",
+                    observed=val01, session=self.session.snapshot())
+            self.session.arm_after_cold_init(val01)
+            log.info("vendor_cold_start: complete, reg 0x01 = %#04x -- session armed", val01)
+
     def _cold_init_body(self) -> None:
         log.info("cold_init: starting vendor cold-start sequence")
 
