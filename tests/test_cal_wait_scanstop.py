@@ -834,9 +834,11 @@ def test_cli_digitize_default_is_off_sequence_plus_status_reads_only(tmp_path):
 
 #: Recorded 2026-10-29 from multi_plain_3600_frame1's scenario (see
 #: _plain) on the true default ("enforce"); the "off" sequence is
-#: _wb.BASELINE["multi_plain_3600_frame1"].
+#: _wb.BASELINE["multi_plain_3600_frame1"]. Retaken when the park stopped
+#: sending the two scan counter writes: the recorded log without exactly
+#: those two gives this digest.
 DEFAULT_MULTI_PLAIN_3600_FRAME1 = (
-    "495434fe6a296892e8243357f5f57754257cb13bf7beaf8ffa0608f6b4d09f16", 10097)
+    "dc6ef7ed08174412cbdae6eb20efe97910beb583259b20686c62ebc1818dee3f", 10095)
 
 
 def test_true_default_sequence_for_multi_plain_3600_frame1():

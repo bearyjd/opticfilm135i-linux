@@ -1426,7 +1426,8 @@ class Scanner:
                 time.sleep(0.004)
                 continue
             # Extended status word at wIndex 0x0122 (reg 0x101 in the high
-            # byte): bit 0x01 is MOTORENB, motor moving (not "data ready";
+            # byte): bit 0x01 is MOTORENB, the
+            # motor-enabled bit (not "data ready";
             # docs/protocol-notes.md, "Reg 0x101 bit map"; the code's
             # DATAENB names and the "dataenb" settle label are kept, for
             # sidecar compatibility; see also STATUS_WORD_BITS). Where the
