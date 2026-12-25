@@ -12,6 +12,10 @@ of135i scan --slide 2 --ir -o roll.tiff
 ```
 
 - Exactly one of `--frame`, `--frames`, `--slide`, `--slides` is accepted.
+- Upstream's `--holder slide --frame N` / `--frames SPEC` (since v0.2.12)
+  commands the same window but crops on the IR channel and exits 4 when the
+  crop does not verify. This section is about `--slide`/`--slides`; the two
+  forms cannot be combined.
 - Dual-light profiles only: add `--ir`, or use any `--dpi` other than 3600.
   Plain 3600 covers 26.5 mm laterally and clips a mounted slide (Test 85),
   so it is refused before the device is opened. `--film 110` is refused too.

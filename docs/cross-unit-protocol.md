@@ -5,8 +5,9 @@ Status: run three times on the developer unit (docs/test-log.md). Test
 that the tool missed the sidecars and packed the images, the second was
 made with the fixed tool and produced a complete report and an archive
 without images. Test 116, once with the present default `on,on,on,on`
-(gated scans only, section 3) and the after-the-run text. The tool has
-not been run on a second unit. The stop-on-failure, exit-4 and interrupt
+(gated scans only, section 3) and the after-the-run text. Run on a second unit
+as well, gated only, 4 of 4 completed (test-log, external report of
+2026-11-06). The stop-on-failure, exit-4 and interrupt
 paths and the NOTE for a sequence with `off` have only been run offline
 (`tests/test_cross_unit_check.py`).
 
@@ -297,9 +298,13 @@ The archive holds:
 - `run-NN-<gate>-f<N>.diag.json`: the sidecar of each scan.
 - `doctor-before.json`, `doctor-after.json`, `plan.txt`.
 
-There are no images and no `.cal.npz` unless `--include-images` was given. Paths are
-relative to the result directory, and your home directory is replaced by
-`~`. The doctor reports contain the USB ids, the kernel version and the
+There are no images and no `.cal.npz` unless `--include-images` was given. In the
+text files of the archive, paths are relative to the result directory, your
+home directory is replaced by `~` and your user name elsewhere in a path by
+`<user>`; the archive entries carry no file owner names. This applies to the
+archive only: what the tool and the driver print in your terminal can show full
+paths, so attach the archive rather than pasting the terminal. The doctor
+reports contain the USB ids, the kernel version and the
 Python version; look through them if that matters to you.
 
 ## 7. What we do with it

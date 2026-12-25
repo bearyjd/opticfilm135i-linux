@@ -117,10 +117,13 @@ def _digest(wire_log):
 # cal_buffers=_cal_buffers()) with fast_time(), taken on master 1d0091a
 # BEFORE the gate existed (scratch script, 2026-11-02). "off" must
 # reproduce them exactly; any change to the default wire fails here.
+# Retaken 2026-12-24 when PARK's two scan counter writes (wValue 0x8b)
+# stopped being sent: putting exactly those two back into each log gave
+# the 2026-11-02 digests, so nothing else on the wire moved.
 BASELINE = {
-    "plain_3600_frame1": ("e4bc3bfcaa325096a07231e3403cf6c28ddc3f256b03ecc36eb02daf234b8cd4", 9789),
-    "dual_600_frame1": ("06fc658adf2bc5d3a9c6c1203d68cb4c605c5987f1fe689c3207891c04808af9", 2069),
-    "ir_3600_frame1": ("64f24a402c88a67a3d70b71c515c745dbf128714c96a208b7e72ef7d05e75eda", 24164),
+    "plain_3600_frame1": ("04e35e928a6fed4ef9f81eb3bc7bcde2544a56e8a84bdf3a86cfcdaf1710d97e", 9787),
+    "dual_600_frame1": ("88474649ed0491dfdffc8fc2256e2575569b1bc5045f1b24b0a6936173689016", 2067),
+    "ir_3600_frame1": ("bdece1fd686c192b9bd141a3cee3dadfe99510e05d4a257faa5793fe688aab55", 24162),
 }
 
 
@@ -831,9 +834,11 @@ def test_cli_digitize_default_is_off_sequence_plus_status_reads_only(tmp_path):
 
 #: Recorded 2026-10-29 from multi_plain_3600_frame1's scenario (see
 #: _plain) on the true default ("enforce"); the "off" sequence is
-#: _wb.BASELINE["multi_plain_3600_frame1"].
+#: _wb.BASELINE["multi_plain_3600_frame1"]. Retaken when the park stopped
+#: sending the two scan counter writes: the recorded log without exactly
+#: those two gives this digest.
 DEFAULT_MULTI_PLAIN_3600_FRAME1 = (
-    "495434fe6a296892e8243357f5f57754257cb13bf7beaf8ffa0608f6b4d09f16", 10097)
+    "dc6ef7ed08174412cbdae6eb20efe97910beb583259b20686c62ebc1818dee3f", 10095)
 
 
 def test_true_default_sequence_for_multi_plain_3600_frame1():

@@ -41,7 +41,7 @@ import math
 import os
 import time
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Callable
 from datetime import datetime, timezone
 
@@ -162,7 +162,7 @@ _WARMUP_STABLE_PCT = 3.0      # consecutive peaks must agree within this
 # exactly the floor, on the three documented benign signatures and
 # nothing else, never followed by a failure; when the poll did match it
 # matched within the phase's first ~10 ms. The accepted-word rules in
-# _poll_one (data-ready bit, state class, reg 0x32 mask) are what end a
+# _poll_one (reg 0x101 bit 0, state class, reg 0x32 mask) are what end a
 # poll early; this floor only bounds the cases none of them covers.
 # Strict completion waits (motor moves) are NOT under this floor.
 # Hardware check: docs/test-log.md Test 100.
@@ -799,6 +799,7 @@ class _PlainCal:
     shading2_stats: dict
     white_dips_diag: list | None
     white_blocked_diag: list | None
+    vendor_rule_diag: dict | None = None   #: SA-003 comparison; None on a cache hit
 
 
 class Scanner:
@@ -912,6 +913,8 @@ class Scanner:
 
     def __init__(self, io: UsbIo, white_reference=None):
         self.io = io
+        self.reg31_first: int | None = None  # see poll_buttons
+        self._reg31_rest_seen = False
         # Clean white-reference profiles kept between runs (white_reference.py):
         # fills the columns a strip in front of aperture 1 blocks in the white
         # measurement. Only the real scanner (open()) has one.
@@ -1004,7 +1007,8 @@ class Scanner:
         # PARK phase implementation switch (see park_semantic() and
         # docs/replay-analysis.md): "semantic" (default since 2026-09-17)
         # issues the same motor sequence as "verbatim" -- the captured
-        # PARK op stream, byte for byte, register for register -- and
+        # PARK op stream without its two scan counter writes (see
+        # _park()), register for register -- and
         # only replaces the captured trace's fixed pacing with real
         # read-modify-write plus condition waits (park_complete_status_
         # matches(): (byte & 0xe3) == 0xe0). That condition is hardware-
@@ -1422,15 +1426,15 @@ class Scanner:
                 time.sleep(0.004)
                 continue
             # Extended status word at wIndex 0x0122 (reg 0x101 in the high
-            # byte). Bit 0x01 of reg 0x101 is the motor-enabled bit (the
-            # engine is driving the motor; see STATUS_WORD_BITS); the
-            # separate data-enable flag lives in bit 0 of reg 0x100, not
-            # here. The settle label stays "dataenb" for sidecar
-            # compatibility. Where the capture settled with this bit set
-            # (ad55, bd55, a955: the calibration read-back sites), a live
-            # word with that bit set is accepted whatever its state class
-            # (the acceptance rule itself is unchanged). The SANE
-            # backend polls exactly this bit at these sites (PollDataReady,
+            # byte): bit 0x01 is MOTORENB, the
+            # motor-enabled bit (not "data ready";
+            # docs/protocol-notes.md, "Reg 0x101 bit map"; the code's
+            # DATAENB names and the "dataenb" settle label are kept, for
+            # sidecar compatibility; see also STATUS_WORD_BITS). Where the
+            # capture settled with that bit set (ad55, bd55, a955: the
+            # calibration read-back sites), this bit of the live word is
+            # what ends the poll, not the state class. The SANE backend
+            # polls exactly this bit at these sites (PollDataReady,
             # hardware-verified since Test 48); production telemetry
             # (docs/production-telemetry-2026-10.md section 2.3) showed the
             # driver instead timing out on 9c55-versus-ad55/bd55 in 93 % of
@@ -1999,17 +2003,30 @@ class Scanner:
 
     def _park(self, t, ir: bool = False) -> None:
         """Dispatch on self.park_mode: "verbatim" replays `t.PARK`'s
-        captured op stream exactly as before (byte-identical, see
-        test_scan_sequence_matches_trace/test_dpi.py's
-        test_scan_sequences -- every dpi's own table module has its
-        own PARK data, hence `t` is the caller's actual table module);
-        "semantic" runs park_semantic(t), which takes its table-
-        specific constants (the two 0x8b control-write payloads and
-        the optional 0x19=0x00 write) from that same `t.PARK`. Called
-        at the end of scan()/_scan_dual() in place of the former bare
-        self._run_phase(<tables>.PARK)."""
+        captured op stream (byte-identical except for the two scan
+        counter writes below, see test_scan_sequence_matches_trace/
+        test_dpi.py's test_scan_sequences -- every dpi's own table
+        module has its own PARK data, hence `t` is the caller's actual
+        table module); "semantic" runs park_semantic(t), which takes its
+        table-specific part (the optional 0x19=0x00 write) from that
+        same `t.PARK`. Called at the end of scan()/_scan_dual() in place
+        of the former bare self._run_phase(<tables>.PARK).
+
+        Neither mode sends PARK's two control writes with wValue 0x8b
+        (wIndex 0x0b an address, wIndex 0x0f two data bytes). They are
+        the vendor's scan counter in the scanner's serial flash: every
+        vendor pass clears one more bit, and the value survives a power
+        cycle. A captured payload is therefore a stale count, not a
+        setting. What they are was pointed out by the protocol notes of
+        sasha-nordiclab/optiscan135
+        (https://github.com/sasha-nordiclab/optiscan135, MIT) and then
+        checked against this project's own captures of the vendor's
+        software; facts only were taken, no code. The tables keep the
+        two ops, as capture data."""
         if self.park_mode == "verbatim":
-            self._run_phase(t.PARK)
+            self._run_phase(replace(t.PARK, ops=[
+                op for op in t.PARK.ops
+                if not (op.kind == "cw" and op.wv == 0x008B)]))
         elif self.park_mode == "semantic":
             self.park_semantic(t, ir=ir)
         else:
@@ -2058,15 +2075,13 @@ class Scanner:
         Earlier revisions logged and continued here; changed 2026-09-05
         (P3 review) before any hardware A/B.
 
-        The table-specific constants come from `t.PARK` itself (`t`
-        defaults to tables_ir when `ir` else tables): the 0x8b
-        control-write payloads (wIndex 0x0b: 0c000100 in the 3600 dpi
-        captures, 22000100 in the 600-7200 dpi captures; wIndex 0x0f:
-        e0ff/c0ff/f8ff/feff/fcff/f0ff -- varies per dpi and IR, meaning
-        unknown, kept verbatim per table) and whether a 0x19=0x00 write
-        follows the 0x32 write-back (every dual-light table has it, the
-        plain 3600 table does not). Everything else in PARK is
-        identical across all six tables.
+        One table-specific thing comes from `t.PARK` itself (`t`
+        defaults to tables_ir when `ir` else tables): whether a
+        0x19=0x00 write follows the 0x32 write-back (every dual-light
+        table has it, the plain 3600 table does not). The tables also
+        differ in the two 0x8b control writes, the vendor's scan
+        counter, which are not sent (see _park()). Everything else in
+        PARK is identical across all six tables.
 
         Records total elapsed time into self._diag_phase_seconds
         ["park"] and wait details into self._diag_park_waits (see
@@ -2075,22 +2090,15 @@ class Scanner:
         if t is None:
             t = tables_ir if ir else tables
         park_ops = t.PARK.ops
-        ctrl_8b = [(op.wi, bytes(op.data)) for op in park_ops
-                   if op.kind == "cw" and op.wv == 0x008B]
         has_0x19 = any(
             op.kind == "cw" and op.wv == 0x0083
             and any(op.data[i] == 0x19 for i in range(0, len(op.data), 2))
             for op in park_ops
         )
-        if len(ctrl_8b) != 2:
-            raise Of135iError(
-                f"park_semantic: expected 2 control writes with wValue 0x8b in "
-                f"{t.__name__}.PARK, found {len(ctrl_8b)}"
-            )
         with self._operation("park"):
-            self._park_semantic_body(ctrl_8b, has_0x19)
+            self._park_semantic_body(has_0x19)
 
-    def _park_semantic_body(self, ctrl_8b, has_0x19) -> None:
+    def _park_semantic_body(self, has_0x19) -> None:
         self.session.phase = "park"
         waits = {
             "a_seconds": None, "a_timed_out": False,
@@ -2100,11 +2108,11 @@ class Scanner:
         # Ctrl-C -- so the sidecar/report shows how far the park got.
         self._diag_park_waits = waits
         try:
-            self._park_semantic_steps(ctrl_8b, has_0x19, waits)
+            self._park_semantic_steps(has_0x19, waits)
         finally:
             self._diag_park_waits = waits
 
-    def _park_semantic_steps(self, ctrl_8b, has_0x19, waits: dict) -> None:
+    def _park_semantic_steps(self, has_0x19, waits: dict) -> None:
         t0 = time.monotonic()
         dev = self.io.dev
         # The carriage returns from wherever the frame was, so both waits
@@ -2128,9 +2136,6 @@ class Scanner:
         self.io.write_regs([(0x36, 0xFC), (0x3A, 0x00), (0x36, 0xFC), (0x33, 0x0E)])
         self.io.write_regs([(0x03, 0x10)])
         self.io.write_regs([(0x03, 0x00)])
-
-        for wi, payload in ctrl_8b:
-            dev.ctrl_transfer(0x40, 0x04, 0x8B, wi, payload)
 
         v32 = self.io.read_reg(0x32)
         self.io.write_regs([(0x32, v32)])
@@ -2232,7 +2237,7 @@ class Scanner:
         ``prep=False``: the vendor's device-open state for the magazine
         flow -- replays tables_load.OPEN (clean-load capture ops 37-88:
         chip-id ack, the app-start register table with the LOADER motor
-        profile, acks, AFE enable, EEPROM reads, AFE reset, AFE base
+        profile, acks, AFE enable, serial flash reads, AFE reset, AFE base
         values) verbatim instead of BASE_INIT_PAIRS + AFE values, after
         cold_init() if the scanner is cold. BASE_INIT_PAIRS carries the
         scan motor profile (0x7e/0x7f) and the jog's first move takes
@@ -2291,8 +2296,8 @@ class Scanner:
         protocol-notes.md). This reproduces the vendor's own recovery
         from that state: a GL chip handshake, the cold-start register
         table (COLD_INIT_PAIRS -- the loader motor speed profile,
-        not the scan one), an AFE bring-up (access enable, EEPROM
-        read, reset, base values), an interrupt/sensor toggle, and
+        not the scan one), an AFE bring-up (access enable, serial
+        flash read, reset, base values), an interrupt/sensor toggle, and
         three rounds of loader homing moves (3 moves each), with the
         register table + AFE sequence rewritten between rounds.
 
@@ -2391,8 +2396,8 @@ class Scanner:
 
     def _cold_write_table_and_afe(self) -> None:
         """Steps 3-7 of cold_init(): the cold register table, end-of-
-        access acks, AFE access enable + EEPROM read (logged only, not
-        yet consumed), AFE reset, and AFE base values. Re-run between
+        access acks, AFE access enable + serial flash read (logged only,
+        not yet consumed), AFE reset, and AFE base values. Re-run between
         each of the three homing rounds in cold_init()'s step 9, per
         the capture."""
         self.io.write_regs(tables_base.COLD_INIT_PAIRS)
@@ -2405,7 +2410,8 @@ class Scanner:
         self.io.write_regs([(0x13, 0x0F)])
         self.io.write_regs([(0x0B, 0x6C)])
 
-        # EEPROM read sequence -- logged for now, not yet used.
+        # Serial flash read sequence -- logged for now, not yet used (the
+        # log line calls it "EEPROM data").
         self.io.end_access(0x8B, 7)
         self.io.dev.ctrl_transfer(0x40, 0x04, 0x008B, 0x0009, bytes(4))
         eeprom1 = bytes(self.io.dev.ctrl_transfer(0xC0, 0x04, 0x008A, 0x0010, 3))
@@ -2643,9 +2649,11 @@ class Scanner:
         writes, so it works in a read-only session and in the cold state
         (reg 0x01 = 0x00, where no interrupts flow but reg 0x31 still
         shows a press). Interrupt events come first, then a press
-        currently held according to reg 0x31 if not already reported;
-        the result is deduplicated. Names are from of135i.buttons
-        (Test 97). A press lasts at least 0.3 s, so a caller polling at
+        currently held according to reg 0x31 if not already reported.
+        The register is decoded only once this instance has read it at
+        rest (buttons.is_reg31_rest); the first value read is kept in
+        ``reg31_first``. The result is deduplicated. Names
+        are from of135i.buttons (Test 97). A press lasts at least 0.3 s, so a caller polling at
         about 10 Hz catches it via reg 0x31 even without interrupts; the
         same held press shows up in consecutive polls, so callers that
         act on presses must edge-detect. If EP 0x83 is in the overflow
@@ -2663,7 +2671,12 @@ class Scanner:
                 name = buttons.decode_interrupt(ev)
                 if name not in found:
                     found.append(name)
-        held = buttons.decode_reg31(self.io.read_reg(0x31))
+        value = self.io.read_reg(0x31)
+        if self.reg31_first is None:
+            self.reg31_first = value
+        if buttons.is_reg31_rest(value):
+            self._reg31_rest_seen = True
+        held = buttons.decode_reg31(value) if self._reg31_rest_seen else None
         if held is not None and held not in found:
             found.append(held)
         return found
@@ -3312,12 +3325,16 @@ class Scanner:
         arrays.
 
         slide=True: ``frame`` is a mounted-slide holder opening (1-4) and
-        the dual window comes from holder.slide_dual_geometry() (the slide
-        fiducial model, default overscan holder.SLIDE_OVERSCAN_MM) instead
-        of the strip model -- the only difference: the same calibration,
-        POSITION, scan and PARK phases run. Dual profiles only (plain
-        3600 clips a slide laterally, Test 85), and not with lines=.
-        slide=False (default) is the strip path, unchanged.
+        the dual window comes from holder.slide_dual_geometry() (the
+        slide fiducial model, default overscan holder.SLIDE_OVERSCAN_MM,
+        the per-unit position_offset_mm, the slide-only travel check)
+        instead of the strip model. That is the only difference: the
+        same calibration, POSITION, scan and PARK phases run. Dual
+        profiles only (plain 3600 covers 26.5 mm across and clips a
+        mounted slide, Test 85), and not with lines=. The whole slide
+        geometry is checked here, before the operation, so a refusal
+        sends nothing and leaves the session usable. slide=False (the
+        default) is the strip path, unchanged.
 
         Safety: runs as a hardware operation (start-state guard on the
         session's first write; any exception marks the session failed
@@ -3353,32 +3370,21 @@ class Scanner:
                 "scan() requires initialize() first (before every frame) in this session. "
                 f"{safety.NO_COMMANDS_SENT}", session=self.session.snapshot())
         if slide:
-            # Validated BEFORE the operation, like every other argument:
-            # the slide geometry is dual-only and has no capture grid.
             if t is None:
                 raise ValueError(
                     "slide scans need a dual-light profile (ir=True or dpi != "
-                    "3600): plain 3600 covers 26.5 mm laterally and clips a "
-                    f"mounted slide (Test 85). {safety.NO_COMMANDS_SENT}")
+                    "3600): plain 3600 covers 26.5 mm across the frame and clips "
+                    f"a mounted slide (Test 85). {safety.NO_COMMANDS_SENT}")
             if lines is not None:
                 raise ValueError(
                     "lines= is the strip capture-grid path; slide scans are "
                     f"sized by overscan_mm. {safety.NO_COMMANDS_SENT}")
             if overscan_mm is None:
                 overscan_mm = holder.SLIDE_OVERSCAN_MM
-            # The whole slide geometry -- slide number, FEEDL, model end
-            # and the slide-only travel check -- BEFORE the operation, so a
-            # refusal sends nothing and leaves the session unfailed
-            # (_scan_dual recomputes the same values after calibration).
-            holder.slide_dual_geometry(
-                frame,
-                dpi=dpi,
-                lines_per_chunk=t.LINES_PER_CHUNK,
-                colour_crop_lines=image_mod.align_shift(dpi),
-                default_wire_lines=t.DEFAULT_LINES,
-                overscan_mm=overscan_mm,
-                offset_mm=self.position_offset_mm,
-            )
+            # The geometry _scan_dual will command, checked here: opening
+            # number, FEEDL, model end and the slide-only travel check,
+            # with this unit's offset.
+            self._slide_geometry(t, frame, overscan_mm)
         if t is not None:
             # Dual: the production default (lines=None, overscan_mm=None)
             # is the same A+C geometry as plain, in visible lines
@@ -3413,6 +3419,20 @@ class Scanner:
                 return self._scan_dual(t, frame=frame, lines=lines,
                                        overscan_mm=overscan_mm, slide=slide)
             return self._scan_plain(frame=frame, overscan_mm=overscan_mm)
+
+    def _slide_geometry(self, t, slide: int, overscan_mm: float):
+        """holder.slide_dual_geometry() for opening ``slide`` on dual table
+        module ``t``, with this session's position offset. One call site
+        for the public pre-check and the commanded window."""
+        return holder.slide_dual_geometry(
+            slide,
+            dpi=t.DPI,
+            lines_per_chunk=t.LINES_PER_CHUNK,
+            colour_crop_lines=image_mod.align_shift(t.DPI),
+            default_wire_lines=t.DEFAULT_LINES,
+            overscan_mm=overscan_mm,
+            offset_mm=self.position_offset_mm,
+        )
 
     def _cal_white_line(self) -> np.ndarray:
         """The last warm-up white-line measurement (N, 3) uint16, for the
@@ -3501,11 +3521,12 @@ class Scanner:
         docs/protocol-notes.md's pass 14 addendum 3 for exactly which ops
         this is and isn't): a lamp toggle, a fixed register rewrite of
         unknown meaning kept verbatim, then the three AFE gain-code
-        writes patched with the cached codes, then the same exposure
-        block CAL_SHADING_MEASURE/CAL_SHADING_VERIFY already carry. No
-        offset rewrite -- the capture this was decoded from does not
-        have one; the uploaded shading table is what the vendor's own
-        capture shows surviving PARK in scanner RAM.
+        writes patched with the cached codes, then the same register
+        block 0xd0-0xf8 CAL_SHADING_MEASURE/CAL_SHADING_VERIFY already
+        carry. The offset registers (AFE 5/6/7) are written too, but with
+        the captured constants 0x0001/0x0005/0x0000, not with the cached
+        offset codes, which are never sent. The uploaded shading table is
+        what the vendor's own capture shows surviving PARK in scanner RAM.
         """
         self._run_phase(
             tables.CAL_REWRITE,
@@ -3568,6 +3589,7 @@ class Scanner:
                     session=self.session.snapshot())
 
             white_blocked_diag = None
+            vendor_rule_diag = None      # nothing measured on a cache hit
             log.info("calibration: reusing cached codes (gain R=%#04x G=%#04x B=%#04x, "
                      "offset R=%#06x G=%#06x B=%#06x)", gain_r, gain_g, gain_b,
                      off_r, off_g, off_b)
@@ -3597,13 +3619,13 @@ class Scanner:
             log.info("computed gain codes: R=%#04x G=%#04x B=%#04x", gain_r, gain_g, gain_b)
 
             # ---- gain-check pair (offset bracket, gain=computed) ---------
-            gain_a_bufs = self._run_phase(
+            gain_check_a_bufs = self._run_phase(
                 tables.CAL_GAIN_CHECK_A,
                 gain_r=bytes([gain_r]), gain_g=bytes([gain_g]), gain_b=bytes([gain_b]),
             )
-            gain_b_bufs = self._run_phase(tables.CAL_GAIN_CHECK_B)
-            for _ph, _bufs in ((tables.CAL_GAIN_CHECK_A, gain_a_bufs),
-                               (tables.CAL_GAIN_CHECK_B, gain_b_bufs)):
+            gain_check_b_bufs = self._run_phase(tables.CAL_GAIN_CHECK_B)
+            for _ph, _bufs in ((tables.CAL_GAIN_CHECK_A, gain_check_a_bufs),
+                               (tables.CAL_GAIN_CHECK_B, gain_check_b_bufs)):
                 if _bufs:
                     self._cal_note_channel_means(_ph.name, _bufs[0])
             self._cal_integrity_refuse("after the gain checks")
@@ -3675,6 +3697,9 @@ class Scanner:
             integ = self._cal_integrity_diag(dark_b_substituted, dark_b_fallback)
 
             white_blocked_diag = [b.as_dict() for b in white_blocks]
+            vendor_rule_diag = self._vendor_rule_shadow(
+                cal_data, dark_a, dark_b, gain_check_a_bufs, gain_check_b_bufs,
+                shading_meas, (gain_r, gain_g, gain_b), (off_r, off_g, off_b))
 
             # Cache immediately on success -- see __init__'s _cal_cache
             # comment and (d) in the design: a LATER failure (position/
@@ -3708,7 +3733,38 @@ class Scanner:
             integrity=integ, warmup=warmup,
             shading_stats=shading_stats, shading2_stats=shading2_stats,
             white_dips_diag=white_dips_diag,
-            white_blocked_diag=white_blocked_diag)
+            white_blocked_diag=white_blocked_diag,
+            vendor_rule_diag=vendor_rule_diag)
+
+    def _vendor_rule_shadow(self, cal_data: dict, dark_a, dark_b,
+                            gain_check_a_bufs, gain_check_b_bufs, shading_meas,
+                            gain: tuple, dark_offset: tuple) -> dict | None:
+        """What the vendor's calibration rules (SA-003, a hypothesis) give
+        from this calibration's measurements, for diag.json. Computed
+        only: nothing here is sent to the scanner and nothing the driver
+        sends depends on it. The gain bracket, measured by every
+        calibration and unused until now, is also added to `cal_data`
+        (the cal.npz export) so a report from another unit can be checked
+        offline. Never raises: a failure is recorded in place of the
+        comparison."""
+        try:
+            # Imported here, not at module level: vendor_rule loads
+            # vendor_derived, which the SANE table generator must never
+            # load, and it imports this module (docs/static-analysis.md).
+            from . import vendor_rule
+            ga = np.frombuffer(gain_check_a_bufs[0], dtype="<u2").reshape(-1, 3)
+            gb = np.frombuffer(gain_check_b_bufs[0], dtype="<u2").reshape(-1, 3)
+            cal_data["gain_check_a"] = np.asarray(ga, dtype=np.uint16)
+            cal_data["gain_check_b"] = np.asarray(gb, dtype=np.uint16)
+            return vendor_rule.report(
+                dark_a=dark_a, dark_b=dark_b, white_line=self._cal_white_line(),
+                gain_check_a=ga, gain_check_b=gb, shading_meas=shading_meas,
+                applied_gain=gain, applied_dark_offset=dark_offset,
+                sent_white_offset=vendor_rule.afe_offsets_in(tables.CAL_WHITE.ops),
+                sent_scan_offset=vendor_rule.afe_offsets_in(tables.CAL_SHADING_VERIFY.ops))
+        except Exception as e:      # diagnostics must never fail a scan
+            log.debug("vendor rule comparison not computed: %s: %s", type(e).__name__, e)
+            return {"error": f"{type(e).__name__}: {e}"}
 
     def _diag_reset(self) -> None:
         """Start a scan's per-frame recording from zero (see diag.py).
@@ -3862,6 +3918,7 @@ class Scanner:
             "shading": shading_stats,
             "shading2": shading2_stats,
             "white_dips": white_dips_diag,
+            "vendor_rule": cal.vendor_rule_diag,
             "white_blocked": white_blocked_diag,
             "feedl": feedl,
             "travel_margin_steps": travel_margin_steps,
@@ -4099,20 +4156,13 @@ class Scanner:
         if slide:
             # Mounted-slide opening `frame` (1-4): the slide fiducial model
             # through the same dual geometry, plus the slide-only travel
-            # check (holder.slide_dual_geometry). Everything after this --
-            # POSITION, scan, PARK -- is the strip path verbatim.
+            # check. Everything after this -- POSITION, scan, PARK -- is
+            # the strip path verbatim.
             if lines is not None:
                 raise ValueError("slide scans do not take lines=")
-            geom, wire_lines = holder.slide_dual_geometry(
-                frame,
-                dpi=dpi,
-                lines_per_chunk=t.LINES_PER_CHUNK,
-                colour_crop_lines=image_mod.align_shift(dpi),
-                default_wire_lines=t.DEFAULT_LINES,
-                overscan_mm=(overscan_mm if overscan_mm is not None
-                             else holder.SLIDE_OVERSCAN_MM),
-                offset_mm=self.position_offset_mm,
-            )
+            if overscan_mm is None:
+                overscan_mm = holder.SLIDE_OVERSCAN_MM
+            geom, wire_lines = self._slide_geometry(t, frame, overscan_mm)
             feedl = holder.check_feedl(geom.feedl, holder.SLIDE)
             travel_margin_steps = holder.travel_margin(
                 holder.slide_travel_end(feedl, wire_lines, dpi))
@@ -4207,6 +4257,8 @@ class Scanner:
                             else (holder.SLIDE_OVERSCAN_MM if slide
                                   else holder.OVERSCAN_MM)) if geom is not None else None,
             "position_offset_mm": self.position_offset_mm,
+            # Only a slide scan carries the key: strip sidecars unchanged.
+            **({"holder": "slide"} if slide else {}),
             # Dual has no skip-calibration path (see _scan_dual's opening
             # comment) -- always a fresh measurement.
             "calibration": "fresh",
@@ -4251,7 +4303,6 @@ class Scanner:
         }
         if slide:
             # Only on slide scans, so a strip scan's record is unchanged.
-            self.last_diag["holder"] = holder.SLIDE.name
             self.last_diag["slide"] = frame
         self._warn_cal_integrity(frame, integ)
 
@@ -4463,6 +4514,7 @@ class Scanner:
             "shading": cal.shading_stats,
             "shading2": cal.shading2_stats,
             "white_dips": cal.white_dips_diag,
+            "vendor_rule": cal.vendor_rule_diag,
             "white_blocked": cal.white_blocked_diag,
             "feedl": feedl,
             "sweep": {

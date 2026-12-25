@@ -15,7 +15,14 @@
    backend.
 
    Usage:
-     session <dpi> <color|gray> <none|red|green|blue> <visible|ir> [frame] [pull]
+     session <dpi> <color|gray> <none|red|green|blue> <visible|ir> [frame] [pull] [slide]
+
+   With the trailing word `slide`: settings.slide_holder is set (the
+   "holder" option = slide), so a dual profile's session is sized from
+   its slides[] ledger (opening `frame`, 1-4) instead of frames[]; on
+   plain 3600 dpi, which has no slide ledger, the parameter path falls
+   back to the strip ledger (tolerant, the preflight refuses the scan
+   itself later), so the probe must print OK there, not THROW.
 
    With the trailing word `pull` (Test 68's gap): the probe gives the device
    a counting mock interface, builds the REAL image pipeline and pulls every
@@ -88,9 +95,17 @@ int main(int argc, char** argv)
     }
     unsigned dpi = static_cast<unsigned>(std::stoul(argv[1]));
     std::string mode = argv[2], filter = argv[3], method = argv[4];
-    unsigned frame = (argc > 5 && std::string(argv[5]) != "pull")
+    unsigned frame = (argc > 5 && std::string(argv[5]) != "pull" && std::string(argv[5]) != "slide")
         ? static_cast<unsigned>(std::stoul(argv[5])) : 1;
-    bool pull = (argc > 5 && std::string(argv[argc - 1]) == "pull");
+    bool pull = false;
+    bool slide = false;
+    // Trailing words, in any order after [frame]: `pull` (see above) and
+    // `slide` (the "holder" option set to the slide holder:
+    // settings.slide_holder, so the session is sized from slides[]).
+    for (int i = 5; i < argc; i++) {
+        if (std::string(argv[i]) == "pull") pull = true;
+        if (std::string(argv[i]) == "slide") slide = true;
+    }
 
     // The tables sane_init() builds (genesys.cpp), so find_sensor and the
     // model list are populated.
@@ -137,6 +152,7 @@ int main(int argc, char** argv)
     s.yres = dpi;
     s.depth = 16;
     s.frame = frame;
+    s.slide_holder = slide;
     // A plausible raw window, as genesys' own calc_parameters passes before
     // the profile is pinned (the real values are overwritten for a capture,
     // and left as-is for the tolerant preliminary path).
@@ -180,6 +196,8 @@ int main(int argc, char** argv)
                raw line the colour shift and the parity select --
                  plain: raw row k + shift_c
                  dual:  raw row 2*(k + shift_c) + parity
+               and at 7200 dpi an odd pixel comes 4 lines later still
+               (k + 4): the sensor's second pixel row.
                (shift_c = the session's colour_shift_lines for that channel;
                RGB161616: channel c of pixel p is bytes p*6 + c*2 .. +2).
                Only when the delivered width is the raw width (dpi2400's
@@ -199,10 +217,10 @@ int main(int argc, char** argv)
                 if (exact) {
                     bool bad = false;
                     for (unsigned c = 0; c < 3 && !bad; ++c) {
-                        std::size_t raw_row = (parity > 1) ? (i + shifts[c])
-                                                           : 2 * (i + shifts[c]) + parity;
-                        std::size_t base = raw_row * raw_row_bytes;
                         for (std::size_t p = 0; p < raw_row_bytes / 6 && !bad; ++p) {
+                            std::size_t line = i + shifts[c] + ((dpi == 7200 && p % 2) ? 4 : 0);
+                            std::size_t raw_row = (parity > 1) ? line : 2 * line + parity;
+                            std::size_t base = raw_row * raw_row_bytes;
                             for (std::size_t b = 0; b < 2; ++b) {
                                 std::size_t j = p * 6 + c * 2 + b;
                                 if (row[j] != CountingInterface::pattern(base + j)) {

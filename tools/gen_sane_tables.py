@@ -172,7 +172,10 @@ WV_STATUS = 0x008E          # register read / ack read / bulk-done read
 WI_ACK = 0x0020             # ack read after a write -> must be 0x55
 WI_BULK_DONE = 0x0018       # read after a bulk transfer -> logged only
 WV_EXT_STATUS = 0x018E      # extended register read (0x100-0x105)
-WI_DATAENB = 0x0122         # reg 0x101: bit 0x01 = data ready
+# reg 0x101: bit 0x01 = motor moving (docs/protocol-notes.md, "Reg 0x101 bit
+# map"). The names WI_DATAENB and PollDataReady date from when it was read as
+# "data ready".
+WI_DATAENB = 0x0122
 WI_REG100 = 0x0022          # reg 0x100: W2, docs/sane-hook4-shading.md section 3
 
 # Phases that get an op program: hook 2's whole scope (docs/sane-hook2-
@@ -848,13 +851,15 @@ def build_park_program(phase) -> list[OpEntry]:
     section 2/4, hook 7) directly from `phase`'s (t.PARK's) own captured
     constants -- NOT `phase.ops` replayed verbatim -- mirroring of135i/
     device.py's Scanner._park_semantic_steps() step for step. The
-    captured phase supplies only the two 0x8b control-write payloads
-    (wIndex 0x0b/0x0f) and whether a 0x19=0x00 write follows the
+    captured phase supplies only whether a 0x19=0x00 write follows the
     pre-Wait-A 0x32 read-modify-write; everything else (the teardown
     writes, the RMW sites, the two waits, the closing idle round) is
     identical across every profile, matching park_semantic()'s own
     table-independence claim ("everything else in PARK is identical
-    across all six tables").
+    across all six tables"). The capture's two 0x8b control writes
+    (wIndex 0x0b/0x0f) are left out, as in the driver: they are the
+    vendor's scan counter in the scanner's flash (see
+    of135i/device.py's Scanner._park()).
 
     Deviations from the plan's own prose, resolved by reading
     of135i/device.py::_park_semantic_steps() directly (its docstring
@@ -866,7 +871,7 @@ def build_park_program(phase) -> list[OpEntry]:
         write_regs(): one control transfer per batch, checks the byte
         count the OS call itself returned, nothing more). This is
         confirmed against tests/test_park.py's _FakeDev, whose `events`
-        list never grows beyond the 3 raw control writes (0x8d, 0x8b x2)
+        list never grows beyond the one raw control write (0x8d)
         plus the RMW/status reads it separately tracks -- there is no
         ack-read event anywhere in that fake's model of park_semantic().
         This differs from "position"/"scan_setup", which DO carry
@@ -886,12 +891,6 @@ def build_park_program(phase) -> list[OpEntry]:
         `write_regs(idle batch); read_reg(0x32); write_regs([(0x32,
         v32b)])` -- no third transfer, no reg-0x35 read at all.
     """
-    ctrl_8b = [(op.wi, op.data) for op in phase.ops
-              if op.kind == "cw" and op.wv == 0x008B]
-    if len(ctrl_8b) != 2:
-        raise ValueError(
-            f"{phase.name}: expected 2 control writes with wValue 0x8b, "
-            f"found {len(ctrl_8b)}")
     has_0x19 = any(
         op.kind == "cw" and op.wv == 0x0083
         and any(op.data[i] == 0x19 for i in range(0, len(op.data), 2))
@@ -929,8 +928,6 @@ def build_park_program(phase) -> list[OpEntry]:
     W(0x0083, 0x0000, idle)
     W(0x0083, 0x0000, bytes([0x03, 0x10]))
     W(0x0083, 0x0000, bytes([0x03, 0x00]))
-    for wi, payload in ctrl_8b:
-        W(0x008B, wi, payload)
     RMW(0x32, 0xFF, 0x00)                      # write back unchanged
     if has_0x19:
         W(0x0083, 0x0000, bytes([0x19, 0x00]))
@@ -955,8 +952,8 @@ def build_park_program(phase) -> list[OpEntry]:
 # device.py/usbio.py wire constants the two hand-built magazine programs
 # need. Kept here, next to the code that emits them, rather than in the
 # C++: Python is the authority for every magazine transfer.
-_WV_AFE = 0x008B          # AFE/EEPROM control writes (usbio.end_access 0x8b)
-_WV_CHIP = 0x008A         # chip id / EEPROM reads
+_WV_AFE = 0x008B          # AFE/serial flash control writes (usbio.end_access 0x8b)
+_WV_CHIP = 0x008A         # chip id / serial flash reads
 _WV_END_ACCESS = 0x008C   # usbio.end_access default
 _WI_CHIP = 0x26FE
 _REG_WRITE_CHUNK = 64     # usbio._WRITE_CHUNK: 64 B = 32 (reg, val) pairs
@@ -1049,7 +1046,7 @@ def _buf_write(entries: list[OpEntry], addr: int, payload: bytes) -> None:
 def _cold_table_and_afe(entries: list[OpEntry]) -> None:
     """device.py Scanner._cold_write_table_and_afe(), transfer for
     transfer: the cold register table, the two end-of-access acks, the
-    AFE access enable, the EEPROM read sequence (logged, not consumed),
+    AFE access enable, the serial flash read sequence (logged, not consumed),
     the AFE reset and the AFE base values."""
     _write_regs(entries, tables_base.COLD_INIT_PAIRS)
     _end_access(entries, _WV_END_ACCESS, 16)
@@ -1146,7 +1143,7 @@ def build_cold_init_program() -> list[OpEntry]:
         constant 0x55 ack;
       * the closing settle wait is two best-effort polls (reg 0x35, then
         reg 0x32) instead of one loop reading both;
-      * the chip id and the two EEPROM reads are logged reads whose
+      * the chip id and the two serial flash reads are logged reads whose
         replies nothing consumes -- exactly what the driver does with
         them (it logs them and moves on).
 
@@ -1429,6 +1426,35 @@ def frame_geom_entries(key: str, mod, dpi: int) -> list[dict]:
     return out
 
 
+def slide_geom_entries(key: str, mod, dpi: int) -> list[dict]:
+    """The slide-holder geometry for openings 1-4 of one DUAL profile, from
+    ``holder.slide_dual_geometry`` (the function the CLI's ``--holder slide``
+    programs from) -- the same single-source bridge as ``frame_geom_entries``:
+    Python computes, the generator freezes, a stale table is caught by
+    ``--check``. Same six fields as ``frame_geom_entries`` (same meaning),
+    so the C++ reads both tables through one ``FrameGeom``.
+
+    ``slide_dual_geometry`` raises before returning if an opening's FEEDL,
+    model end or its stricter FEEDL + wire-travel bound leaves
+    FEEDL_CEILING, so a profile whose slide 4 is refused cannot be emitted.
+    Slides exist only on the dual path: a plain profile has no entries.
+    """
+    if not hasattr(mod, "LINES_PER_CHUNK"):
+        raise ValueError(f"{key}: no slide geometry on a plain (non-dual) profile")
+    crop = _image.align_shift(dpi)
+    out: list[dict] = []
+    for slide in range(1, holder.SLIDE.frames + 1):
+        geom, wire = holder.slide_dual_geometry(
+            slide, dpi=dpi, lines_per_chunk=mod.LINES_PER_CHUNK,
+            colour_crop_lines=crop, default_wire_lines=mod.DEFAULT_LINES)
+        out.append(dict(
+            frame=slide, feedl=geom.feedl, line_register=wire,
+            read_lines=geom.chunks * mod.LINES_PER_CHUNK,
+            delivered_lines=geom.delivered_lines, chunks=geom.chunks,
+            end_hwdpi=round(geom.end_hwdpi)))
+    return out
+
+
 def emit() -> tuple[str, str]:
     """Return (header, source) for the generated tables."""
     h: list[str] = []
@@ -1660,6 +1686,9 @@ def emit() -> tuple[str, str]:
     h.append("                                  not used at runtime, use frames[] */")
     h.append("    const FrameGeom* frames;   /* production geometry, frames 1-6 (index")
     h.append("                                  frame-1); the runtime positioning/window authority */")
+    h.append("    const FrameGeom* slides;   /* slide-holder geometry, openings 1-4 (index")
+    h.append("                                  opening-1), same fields as frames[]; nullptr")
+    h.append("                                  on a profile with no dual slide path (plain3600) */")
     h.append("    const std::uint8_t* slope_position;")
     h.append("    std::size_t slope_position_len;")
     h.append("    const std::uint8_t* slope_scan;")
@@ -1739,6 +1768,21 @@ def emit() -> tuple[str, str]:
                      f"{fe['chunks']}, {fe['end_hwdpi']}}},"
                      f"   /* frame {fe['frame']} */")
         c.append("};\n")
+
+        if hasattr(mod, "LINES_PER_CHUNK"):
+            slides_name = f"{key.upper()}_SLIDES"
+            c.append(f"/* {key}: slide-holder geometry, openings 1-4 (from the driver's "
+                     f"holder.slide_dual_geometry via gen_sane_tables.slide_geom_entries, "
+                     f"Python is authoritative, do not hand-edit). */")
+            c.append(f"static const FrameGeom {slides_name}[4] = {{")
+            for se in slide_geom_entries(key, mod, dpi):
+                c.append(f"    {{{se['feedl']}, {se['line_register']}, "
+                         f"{se['read_lines']}, {se['delivered_lines']}, "
+                         f"{se['chunks']}, {se['end_hwdpi']}}},"
+                         f"   /* opening {se['frame']} */")
+            c.append("};\n")
+        else:
+            slides_name = "nullptr"
 
         phase_entries: list[str] = []
         for phase in mod.PHASES:
@@ -1885,8 +1929,8 @@ def emit() -> tuple[str, str]:
                 # The semantic PARK program (docs/sane-hook5-frame.md
                 # section 2/4, decision 3), built from this profile's own
                 # captured constants -- see build_park_program(). No byte
-                # or bulk injections: the two 0x8b payloads and the
-                # optional 0x19 write are baked into the ops directly.
+                # or bulk injections: the optional 0x19 write is baked
+                # into the ops directly.
                 entries = build_park_program(phase)
                 validate_op_program("park", entries)
                 ops_name, inj_name, inj_count, bulk_name, bulk_count = emit_op_program(
@@ -1922,7 +1966,7 @@ def emit() -> tuple[str, str]:
             f'{getattr(mod, "SHADING_UPLOAD_LEN", 0)}, '
             f'{mod.DEFAULT_LINES}, {mod.IMAGE_CHUNK_COUNT}, '
             f'{mod.FEEDL_FRAME1}, {mod.FEEDL_PITCH}, '
-            f'{frames_name}, '
+            f'{frames_name}, {slides_name}, '
             f'{pos}, {pos}_LEN, {scan}, {scan}_LEN, '
             f'{key.upper()}_PHASES, {len(phase_entries)}, '
             f'{progs_name}, {len(program_entries)}}},   /* {doc} */')

@@ -16,8 +16,9 @@ unless reg 0x01 reads 0x22 (idle-homed). A cold scanner (0x00) is
 refused too: a replay is not the cold-init path. The FIRST USB error
 of any kind aborts the replay; nothing is retried, no stall is
 "cleared", no recovery command is sent, and the operator is told to
-power-cycle. The trace is replayed verbatim; motor moves are the
-captured ones. Run with the film magazine in the same state as the
+power-cycle. The trace is replayed verbatim except for the vendor's
+scan counter writes (scan_counter_writes()), which are never sent;
+motor moves are the captured ones. Run with the film magazine in the same state as the
 capture (loaded, frame 1).
 """
 
@@ -61,6 +62,27 @@ def replay_problem(ops):
             if not isinstance(data, str) or HEX.fullmatch(data) is None:
                 return f"op{i} ({op['t']}) has no complete write data (strict hex)"
     return None
+
+
+def scan_counter_writes(ops):
+    """Indices of the ops that write the vendor's scan counter in the
+    scanner's serial flash: a control write with wValue 0x8b, wIndex 0x0f
+    (the data) and the wIndex 0x0b address write just before it. A
+    captured payload is a stale count, so a replay leaves them out, as
+    the driver's park does (of135i/device.py, Scanner._park()). An 0x0b
+    write that only sets the address of a flash READ is kept."""
+    skip, last_cw = set(), None
+    for i, op in enumerate(ops):
+        if op["t"] != "cw":
+            continue
+        if op["br"] == 0x04 and op["wv"] == 0x008B and op["wi"] == 0x000F:
+            skip.add(i)
+            prev = None if last_cw is None else ops[last_cw]
+            if (prev is not None and prev["br"] == 0x04 and prev["wv"] == 0x008B
+                    and prev["wi"] == 0x000B):
+                skip.add(last_cw)
+        last_cw = i
+    return skip
 
 
 class Replayer:
@@ -133,6 +155,10 @@ def main():
     problem = replay_problem(ops)
     if problem:
         sys.exit(f"refused: {problem}; nothing was sent and no device was opened.")
+    skip = scan_counter_writes(ops)
+    if skip:
+        print(f"leaving out {len(skip)} scan counter write(s): op "
+              + ", ".join(map(str, sorted(skip))))
     outdir = Path(args.out)
     outdir.mkdir(parents=True, exist_ok=True)
 
@@ -162,6 +188,8 @@ def main():
                 f"{safety.NO_COMMANDS_SENT}")
         with io.session.operation("replay"):
             for i, op in enumerate(ops):
+                if i in skip:
+                    continue
                 io.session.phase = f"op{i}"
                 if op["dt"] > args.pace:
                     time.sleep(min(op["dt"], 2.0))

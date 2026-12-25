@@ -2,7 +2,7 @@
 
 ![License: GPL-2.0-or-later or MIT (driver), CC BY 4.0 (docs)](https://img.shields.io/badge/License-GPL--2.0--or--later%20%7C%20MIT%20%7C%20CC--BY--4.0-blue.svg)
 ![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-blue.svg)
-![Release: v0.2.11](https://img.shields.io/badge/Release-v0.2.11-blue.svg)
+![Release: v0.2.13](https://img.shields.io/badge/Release-v0.2.13-blue.svg)
 ![Status: CLI driver complete, SANE backend working locally](https://img.shields.io/badge/Status-CLI%20driver%20complete%2C%20SANE%20backend%20working%20locally-green.svg)
 
 **Unofficial, community-built Linux driver for the Plustek OpticFilm 135i**
@@ -14,23 +14,37 @@ batch feeding that officially supports only Windows and macOS.
 Yes, on the developer's test scanner. This is an experimental native Linux
 driver for the OpticFilm 135i (USB `07b3:1436`, GL126), **under active
 development**. On that unit it scans without Windows, a virtual machine, or the
-manufacturer's driver. It was developed and hardware-tested by one person on a
-**single scanner unit** in a limited Linux environment. As of November 2026 it
-has also scanned on **two other units** reported by users
-([Krustenviech](https://github.com/Krustenviech) on a Steam Deck,
-[bearyjd](https://github.com/bearyjd) through a fork). On both, calibration
-failed at a step the developer's unit has never failed
+manufacturer's driver. It was developed and is hardware-tested by one
+person on a **single scanner unit** in a limited Linux environment.
+
+**How many units have run it.** Three 135i units (USB `07b3:1436`) have
+run this driver: the developer's and two users', who reported back:
+
+| unit | Python driver | SANE backend |
+|---|---|---|
+| developer's | everything marked hardware-verified here | yes, the only unit it was developed on |
+| [bearyjd](https://github.com/bearyjd)'s (a fork) | yes: the calibration stop gate and the cross-unit check, the slide holder at 600, 3600 and 7200 dpi | yes: load, 600 dpi, plain and infrared 3600 dpi, eject; the slide path at 600 dpi |
+| [Krustenviech](https://github.com/Krustenviech)'s (a Steam Deck) | yes: the calibration stop gate at 600 dpi, strips of six frames at 3600 dpi with infrared | no |
+
+On both users' units calibration failed at a step the developer's unit
+has never failed
 ([issue #35](https://github.com/cgillinger/opticfilm135i-linux/issues/35));
 a fix contributed by bearyjd, the calibration stop gate
 (`--cal-wait-scanstop`), is now the default and both units completed every
-gated scan (docs/cal-scanstop-gate.md). So compatibility with other
-OpticFilm 135i units and other Linux setups is **not yet verified** —
-additional hardware testing is welcome (see
-[Acknowledgements](#acknowledgements)).
+gated scan (docs/cal-scanstop-gate.md). That is two other units on parts
+of the driver, so compatibility with other OpticFilm 135i units and other
+Linux setups is **not established** — additional hardware testing is
+welcome (see [Acknowledgements](#acknowledgements)).
+
+Separately from units that have run it: recordings of the vendor's
+software made on three further units, published by
+[sasha-nordiclab/optiscan135](https://github.com/sasha-nordiclab/optiscan135),
+have informed this driver. Those units have not run it and do not count
+as tested.
 
 The project has two parts, at different stages:
 
-- **Python / pyusb command-line driver — released (v0.2.11), working on the
+- **Python / pyusb command-line driver — released (v0.2.13), working on the
   test unit.** Scans to raw 16-bit TIFF/PNM at all five resolutions
   (600 / 1200 / 2400 / 3600 / 7200 dpi), with an infrared dust/scratch channel,
   whole-strip batch scanning, and a resumable bulk-digitisation workflow.
@@ -52,8 +66,9 @@ The project has two parts, at different stages:
   Upstream: the backend was submitted to the SANE project on 2026-09-29
   as [merge request !1032](https://gitlab.com/sane-project/backends/-/merge_requests/1032)
   (submitted as revision v5; rebased revisions have been pushed to it as
-  upstream moved, most recently v8 on 2026-10-16, which drops the process
-  lock at the maintainer's question; the merge request shows no
+  upstream moved: v8 on 2026-10-16 dropped the process lock at the
+  maintainer's question, and v9 on 2026-11-08 added the calibration stop
+  gate after it had run on a second unit; the merge request shows no
   conflicts and a passing pipeline — see
   [docs/sane-wp3-submission.md](docs/sane-wp3-submission.md)). It is
   under review and **not merged**, so it is still installed from this
@@ -61,7 +76,54 @@ The project has two parts, at different stages:
   verification is tracked independently of the CLI driver's — see the
   roadmap.
 
-**Jump to:** [Install](#install) · [Usage](#usage--the-normal-workflow) ·
+## Read this before you connect a scanner
+
+**Use at your own risk.** This driver moves a motorised film transport
+that has no position feedback the software can read. It replays motor
+sequences recorded from the manufacturer's software on one scanner and
+trusts that the mechanism started where those sequences expect. If that
+assumption is wrong, the driver can push the film holder against the end
+of its travel and stall the motor. That has happened once on the
+development unit; the holder survived, but nothing in the software could
+have prevented it. The authors take no responsibility for damage to your
+scanner, your film or your computer.
+
+**Supported hardware: the Plustek OpticFilm 135i only (USB `07b3:1436`).**
+It has run on three 135i units (the table above). **No
+other model is supported**, including the OpticFilm 135 (`07b3:1422`),
+the 8100/8200 series or anything else from Plustek. The driver opens
+only `07b3:1436`, on purpose. Do not edit the product id in the code to
+make it open another scanner: the mechanics may well run (on an
+OpticFilm 135 they did, [issue #72](https://github.com/cgillinger/opticfilm135i-linux/issues/72)),
+but the sensor, lamp and calibration tables were recorded for the 135i,
+and every motor pass on an untested model is a pass nobody has verified
+is safe. If you own another model and want to help, start from
+[`docs/capture-guide.md`](docs/capture-guide.md), not from a patched id.
+For the OpticFilm 135 there is a separate project,
+[sasha-nordiclab/optiscan135](https://github.com/sasha-nordiclab/optiscan135)
+(macOS, experimental, not affiliated with this one).
+
+Rules that apply to every unit, even a 135i:
+
+- **One program at a time.** Nothing else may talk to the scanner while
+  the driver runs: no manufacturer software in a virtual machine, no
+  SANE frontend, no second terminal.
+- **Stay at the scanner the first times and listen.** Grinding or
+  scraping means a stalled motor: switch the scanner off at the wall at
+  once. Do not wait for the program and do not press Ctrl-C first.
+- **Never run `home` or `eject` from an unknown state**, and never
+  interrupt a scan. The safe way back from any confused state is a power
+  cycle followed by `load`, as described under Usage.
+- **After a power cycle, run the load flow before anything else.** The
+  driver refuses to scan from a cold start on purpose.
+
+The driver's own protections (a fail-closed safety layer, refusal to
+start from unrecognised states, read-only `status` and `doctor`) are
+described in [`docs/hardware-safety.md`](docs/hardware-safety.md). They
+cover the mistakes known from one unit; they cannot cover a model nobody
+has run.
+
+**Jump to:** [Safety](#read-this-before-you-connect-a-scanner) · [Install](#install) · [Usage](#usage--the-normal-workflow) ·
 [What works today](#what-works-today) ·
 [Known limitations](#development-status) · [SANE status &amp; roadmap](#roadmap)
 
@@ -182,7 +244,7 @@ installed from this repository's build.
 
 ## Development status
 
-**Status: v0.2.11 released (2026-11-06; [release notes](docs/release-notes-v0.2.11.md)).** The standalone Python/pyusb
+**Status: v0.2.13 released (2026-12-24; [release notes](docs/release-notes-v0.2.13.md)).** The standalone Python/pyusb
 command-line driver reached its defined milestone — magazine loading,
 single-frame and whole-strip batch scanning, all five resolutions, IR and dust
 removal, and eject — with scan, calibration, IR and dust removal
@@ -220,12 +282,16 @@ process holds the scanner; v0.2.10 (2026-11-05) makes the calibration
 stop gate the default, the fix for a calibration failure found on two
 other users' units (issue #35), adds a transfer recorder and a
 cross-unit protocol, removes the two-strip 110 mode, and gives the SANE
-backend the same wait (submission revision v9, prepared, not yet on the
-merge request); v0.2.11 (2026-11-06) adds a per-unit position offset
+backend the same wait (submission revision v9, on the merge request
+since 2026-11-08); v0.2.11 (2026-11-06) adds a per-unit position offset
 for units whose frames sit off the model (issue #61), `recrop` to make
 the products from a frame's preserved overscan, and an album numbering
-a film's photographs through its strips (issue #65). Changes on master
-after v0.2.11 are in
+a film's photographs through its strips (issue #65); v0.2.12 (2026-11-08)
+adds mounted slides (`scan --holder slide`), written by bearyjd; v0.2.13
+(2026-12-24) stops the park writing the vendor's scan counter to the
+scanner's flash, which every earlier version did, stops `watch` acting on
+a button register laid out differently, and brings the two pixel rows
+into register at 7200 dpi. Changes on master after v0.2.13 are in
 [CHANGELOG.md](CHANGELOG.md) under "Unreleased".
 "Complete" here means that functional milestone is met **within
 its frozen scope on the developer's unit** — it is **not** broad field testing or
@@ -270,16 +336,31 @@ know about:
   path on a second film stock (Test 60). The dual-light profiles carry
   the same contract in visible-line units, hardware-verified one run
   per profile (Test 61; see
-  [`docs/ROADMAP.md`](docs/ROADMAP.md) milestone C). **Mounted slides — experimental CLI support.**
-  `scan --slide N` or `--slides 1-4` scans the four-opening holder with
-  dual-light profiles and writes the full visible/IR overscan pair per
-  opening. The new slide path is verified offline only: the hardware
-  evidence is the measured 600 dpi holder grid and one mounted slide
-  scanned at 3600 dpi through the strip path (Tests 84–85), not a completed
-  four-slide batch. Plain 3600 without `--ir` is refused because it clips
-  the slide laterally. The SANE backend has no slide path yet. See
-  [docs/slide-scanning.md](docs/slide-scanning.md) for geometry, output
-  naming and limits.
+  [`docs/ROADMAP.md`](docs/ROADMAP.md) milestone C). **Mounted slides — experimental.** The
+  scanner ships with a four-slide holder. Its load flow is the strip
+  holder's, a mounted slide scans whole through the strip-holder windows
+  and the four openings form a measured grid (Test 84). The driver has
+  an experimental option that positions on that grid, opening by
+  opening: `scan --holder slide --frame N --ir` (N = 1-4, dual-light
+  profiles only, `--positive` refused). It positions the four openings
+  and keeps the full overscan frame(s), and crops to the mount's
+  aperture found in the IR channel when coverage verifies (exit 4
+  otherwise, as for strips; verified on opening 1 of one unit's
+  cardboard mounts, the other openings not re-run).
+  `--slide-positive` turns the output to the vendor orientation
+  (orientation only: slides are never inverted; linear values, no sRGB
+  tag); checked on two slides on two units. Put the slide in the holder
+  with the mount's branded or shiny side (the front, the side the film
+  base faces) up toward the holder's open face, the matt emulsion side
+  down; the picture then reads the right way round (Test 124, confirmed
+  by the photographer of the owner's slide; the contributor's mounts sat
+  the same way). The positioning has been run on two units with
+  cardboard mounts of several brands and is still experimental.
+  This fork also keeps `scan --slide N` / `--slides 1-4`: the same
+  positioning, but the full visible/IR overscan pair of each opening is
+  the product, with no crop and no coverage verdict (exit 0). See
+  [docs/slide-scanning.md](docs/slide-scanning.md) for that form.
+  Slides are a separate milestone (C2 in the roadmap).
   **110 (Pocket Instamatic) film in the strip holder — supported, two
   strips from two cameras (n = 2).** A 16 mm 110 strip lies in the
   35 mm holder against one rail; its 13 x 17 mm images fit inside the
@@ -379,6 +460,8 @@ know about:
 
 ## Requirements
 
+- A Plustek OpticFilm 135i (USB `07b3:1436`). No other model; see
+  [Read this before you connect a scanner](#read-this-before-you-connect-a-scanner).
 - Linux, Python 3.10+
 - `pyusb`, `numpy`, `pillow`
 - The scanner connected via USB
@@ -677,6 +760,13 @@ stdout/stderr pipe can no longer abort a scan.
 .venv/bin/python -m of135i album -o Scans Rolle01   # no scanner: rebuild a film's numbered folder
 ```
 
+Both `watch` and `buttons` decode presses from reg 0x31 only after they
+have read it at rest as measured on one unit (the three button bits set,
+(value & 0x68) == 0x68); otherwise they print one note with the value
+read. A unit whose register is laid out differently therefore gets no
+presses, and no eject, from the register; presses arriving on the
+interrupt endpoint are handled as before. Verified offline only.
+
 `recrop` makes `fN.tiff` (and `fN-ir.tiff`) from a frame's preserved
 `fN.overscan.tiff` (and `fN-ir.overscan.tiff`) without scanning again.
 Use it for a frame that was refused with a margin below the 0.15 mm
@@ -809,6 +899,9 @@ describes the architecture; [`docs/cal-analysis.md`](docs/cal-analysis.md)
 the calibration formula reverse-engineering; [`docs/replay-analysis.md`](docs/replay-analysis.md)
 classifies the replayed command stream and sets the order for turning
 it into semantic register sets and explicit waits.
+[`docs/capture-guide.md`](docs/capture-guide.md) describes how such a
+capture is made, for a unit or model that behaves differently (at your
+own risk; the manufacturer's software drives the scanner during it).
 
 The driver executes the captured command stream as data tables
 (`of135i/tables.py`, regenerable via `tools/gen_tables.py`) with live
@@ -838,11 +931,16 @@ interoperability constants and our own code.
 ## Status & disclaimer
 
 Working prototype, developed and tested against a single OpticFilm 135i
-unit, with first reports from two more (issue #35). This project is not
-affiliated with, endorsed by, or supported by Plustek Inc. Use at your own
-risk. Plustek and OpticFilm are trademarks of their respective owner; they
-are used here only to identify the hardware this software interoperates
-with.
+unit, with reports from two more 135i units (issue #35) and from one
+OpticFilm 135, which is not supported (issue #72). **Use at your own
+risk.** The software drives a motorised mechanism without position
+feedback; a software error, an unexpected scanner state or an
+unsupported unit can jam the film holder or stall the motor, and the
+authors accept no liability for any damage. There is no warranty of any
+kind. This project is not affiliated with, endorsed by, or supported by
+Plustek Inc. Plustek and OpticFilm are trademarks of their respective
+owner; they are used here only to identify the hardware this software
+interoperates with.
 
 ## Acknowledgements
 
@@ -851,14 +949,14 @@ users have since run the driver on their own units and reported back
 (issue #35):
 
 - **[Krustenviech](https://github.com/Krustenviech)** ran it on a Steam
-  Deck, the second unit it has scanned on, and reported the calibration
+  Deck and reported the calibration
   failure with the logs and register dumps needed to work on it. Their
   later A/B on the Deck (two ungated runs failed in calibration, six gated
   runs completed) showed that the stop gate removes the failure there, and
   is the evidence the gate being the default rests on, together with
   bearyjd's.
 - **[bearyjd](https://github.com/bearyjd)** saw the same failure on a
-  third unit, proposed a cause (the host re-arms the next calibration
+  their own unit, proposed a cause (the host re-arms the next calibration
   acquisition before the scanner's engine has stopped), wrote the
   calibration stop gate (`--cal-wait-scanstop`) with its offline tests in
   a fork, and ran an A/B on their unit (gate off 0 of 3, gate on 3 of 3).

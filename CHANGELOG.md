@@ -6,6 +6,30 @@ one exists; "offline" means implemented and tested without the scanner.
 
 ## Unreleased
 
+- **Merged upstream v0.2.13** (968bfb6, "Counter Left Alone"; brings
+  v0.2.12 too). The reason for the merge: no park, in either `--park`
+  mode, on any profile or in the SANE backend's tables, sends the
+  vendor's scan counter writes (wValue 0x8b) any more. New
+  `tests/test_no_scan_counter.py` checks every table, both park modes,
+  the frame, sweep and slide callers, a park cut off at each of its
+  transfers or timing out, a scan that fails before its park, and the
+  SANE tables. `tools/replay_trace.py`, which replays a whole capture by
+  hand, now leaves those writes out as well (upstream's still sends
+  them). Where the two sides differed:
+  - `scan --slide`/`--slides` (this fork) and `scan --holder slide
+    --frame/--frames` (upstream) are both kept: they command the same
+    window, but the first writes the full overscan pair, never crops and
+    exits 0, while the second crops on the IR channel and exits 4 when
+    the crop does not verify. Giving both forms is refused.
+  - `Scanner.scan(slide=True)`'s geometry check, the dust removal, the
+    TIFF writer and the 7200 dpi pixel-row registration are upstream's.
+  - A slide scan's diag file says `"holder": "slide"` (upstream's value,
+    which `recrop` reads) for both forms; this fork wrote
+    `"mounted-slide holder"`.
+  - The calibration stop gate, the poll timeouts, the failure records,
+    the eject outcome and the other opt-in switches are this fork's,
+    unchanged.
+  Checked offline only: nothing of this merge has run on a scanner.
 - **Merged upstream v0.2.11; `--position-offset` composes with `scan
   --slides`.** The per-unit offset is applied on top of the selected
   holder's nominal position, for slides exactly as for strips:
@@ -78,13 +102,319 @@ one exists; "offline" means implemented and tested without the scanner.
   ignored; clean polls and every other timeout are untouched. Off, the
   transfer sequence is unchanged (wire fingerprints identical).
 
+## v0.2.13 — Counter Left Alone — 2026-12-24
+
+- **Cross-unit tool and hardware reports** (offline). The archive no longer
+  carries the tester's user name or home path (tar owner names, unscrubbed
+  `doctor-*.json` and error text, symlinked home and mount points). New issue
+  template `.github/ISSUE_TEMPLATE/hardware-report.md`. Documentation
+  corrections, no code change: reg 0x101 bit 4 and bit 0, what the
+  cached-calibration rewrite writes to the offset registers, old register
+  names in comments and the SANE hook designs, the v13 merge request note.
+- **Parking no longer writes the vendor's scan counter (written offline,
+  run on hardware since in Test 128).** Every released version, and the SANE backend up to
+  submission revision v11, sent two control writes (wValue 0x8b) at the
+  end of every scan pass with fixed payloads copied from a capture. They
+  are the vendor's scan counter in the scanner's serial flash, so each
+  park wrote an old count to the user's scanner. Neither `--park` mode
+  sends them any more, and they are gone from the backend's park program
+  in all six profiles; everything else in the park is unchanged.
+  Source: what the writes are was pointed out by the protocol
+  notes of
+  [sasha-nordiclab/optiscan135](https://github.com/sasha-nordiclab/optiscan135)
+  (MIT) and then checked against this project's own captures of the
+  vendor's software. Facts only were taken; no code. Test 128, owner's
+  unit: every park completed and the next step worked, through `scanimage`
+  (load, plain 3600 dpi, 600 dpi, eject) and through the Python driver's
+  `semantic` mode (load, plain 3600 dpi, 3600 dpi with infrared, eject).
+  Not run: the `verbatim` park mode and other resolutions. The run shows
+  nothing about the counter itself (this unit's is already past the values
+  that used to be replayed).
+- **Docs: register meanings, the park's `0x8b` writes, the number of
+  units, and a correction to Test 112.** Regs 0xe0-0xf7 are line-buffer
+  address ranges (not exposure times), 0x29:0x2a is a maximum width (not
+  lamp PWM), and several reg 0x101 bits are renamed, among them bit 0
+  (motor moving, not data ready); pointed out by the protocol notes of
+  sasha-nordiclab/optiscan135 and checked against this project's own
+  captures. The statements about how many units have run the driver agree
+  again. Test 112's edge data do not rule out the fixed-start reading
+  (test log). No code change.
+- **SANE submission revision v13 exported; pushed on 2026-12-24.** v12 plus one
+  commit: the `.desc` comment now says the backend was developed on a
+  single unit and also run on one other user's unit, and a comment in
+  `gl126.cpp` no longer says only one unit exists (also in `sane/`). No
+  code change; v12's twelve commits keep their ids, so v13 is a
+  fast-forward of v10. `sane/wp3-package/` is re-exported as thirteen
+  patches and a new bundle.
+- **SANE submission revision v12 exported, not pushed on its own.** v11 plus one
+  commit, the park without the scan counter writes; v11's eleven commits
+  keep their ids and nothing is rebased, so v12 is a fast-forward of v10
+  (on the merge request). `sane/wp3-package/` is re-exported as twelve
+  patches and a new bundle. Run on hardware in Test 128 (3600 and
+  600 dpi). v11 (the 7200 dpi pixel-row commit, run in Test 127 at frame 1,
+  visible lines; infrared, frames 2 to 6 and the slide holder at 7200 dpi
+  not run) was never pushed on its own and is part of v12.
+- **`watch` no longer ejects from a button register laid out differently
+  (offline; not run on hardware).** The reg 0x31 codes were measured on
+  one unit. On a unit idling at 0xf7, `watch` and `buttons` reported a
+  stray event at rest, and two different buttons' values (0xb7 and 0xb3)
+  were both decoded as Eject, so pressing at least one button other than
+  Eject would have made `watch` eject. The register is now decoded only
+  after it has read at rest ((value & 0x68) == 0x68); otherwise one note
+  gives the value read. A button already held when the command starts is
+  ignored until pressed again. The interrupt path (EP 0x83) is unchanged.
+  The 0xf7 idle value comes from recordings of other owners' units
+  published by the sasha-nordiclab/optiscan135 project
+  (https://github.com/sasha-nordiclab/optiscan135, MIT); facts only were
+  taken, no code.
+- **7200 dpi: the sensor's two pixel rows are brought into register
+  (offline; nothing sent to the scanner changes).** At 7200 dpi every
+  other pixel across the film comes from a second sensor row that sits 4
+  lines away along the film. The driver wrote the lines as they came, so
+  edges had a fine comb and lost sharpness. Both the visible and the IR
+  image are now corrected, before dust removal. Measured on the vendor's
+  own capture and on existing scans (docs/protocol-notes.md, "Pixel-row
+  stagger at 7200 dpi"). Other resolutions are unaffected, and image
+  sizes do not change. A 7200 dpi scan already on disk holds all the
+  data but is not corrected automatically.
+- **SANE backend, 7200 dpi: the same correction (offline when written,
+  run on hardware since in Test 127; not pushed to the merge
+  request when written; in revision v13 there since 2026-12-24).** The core's existing pixel-stagger step is
+  switched on for the 7200 dpi profile; the frontend gets 4 lines fewer
+  (0.014 mm), and the bytes read from the scanner are the same. Fed with
+  raw lines from the vendor's capture, the built backend's output equals
+  the Python driver's byte for byte. Merge request revision v10 had
+  the fault; v13 (2026-12-24) does not.
+- **The vendor's calibration rules, computed beside the driver's own
+  (offline; nothing sent to the scanner changes).** An external report
+  on the OpticFilm 135 gives the vendor's rules for the AFE offset and
+  gain codes and the dark shading table (SA-003,
+  docs/static-analysis.md). Against our own 3600 dpi capture they
+  reproduce every captured code and the dark upload entry for entry.
+  After each fresh plain calibration the driver now writes what the
+  rules give from the same measurements to diag.json (`vendor_rule`)
+  and adds the gain bracket to the cal.npz export, so reports from
+  other units show where the fitted and replayed values differ from the
+  rule. Not applied, not run on hardware, plain 3600 only.
+- **Magazine sensor on an initialised scanner (documentation, `status`
+  note).** docs/hardware-safety.md now says in which state the sensor
+  check before a scan or load is backed by our own measurement (after
+  an eject: Test 97) and in which it is not (magazine taken out by hand
+  after a load or scan), with the external report that makes the gap
+  matter (SA-004). `of135i status` prints a note in the unmeasured
+  state. No guard added.
+
+- **SANE submission revision v10 prepared offline** (not pushed when
+  written; pushed 2026-12-08). v9 (the
+  seven commits keep their ids, nothing rebased) plus three commits: the
+  contributor's two accepted patches (log what the magazine load saw when a
+  program op fails; tell the operator when to take the magazine out, with
+  a next step when the load fails, and a `FILM MAGAZINE (GL126)` man page
+  section) and "genesys: GL126, the slide holder" (the `holder` option, the
+  slide ledger and travel bound, a man page paragraph that for a slide the
+  backend delivers the whole overscan window and leaves cropping to the
+  frontend). `sane/` carries the same code, `gl126-integration.patch` now
+  also carries the man page, and `sane/wp3-package/` is re-exported as ten
+  patches and a new bundle; limitation 9 of the submission is rewritten.
+  The slide path has run on two units at 600 dpi (Test 125, the external
+  report of 2026-11-15); the two contributor patches are offline only.
+
+- **External report, the SANE slide path on the second unit (test log,
+  2026-11-15).** bearyjd ran the `holder` option build (master `4efb5bc`)
+  with mounted slides: load, openings 1 and 4 at 600 dpi, eject; FEEDL
+  6236 and 59471 as tabled, both passes complete, no poll timeouts. A
+  stale calibration cache file from an older build gave one harmless
+  read error (GL126 never restores the cache).
+- **External report, slides on the second unit (test log, 2026-11-08).**
+  Two trays of cardboard mounts through the released slide path: seven
+  of seven occupied openings verified (margins 2.94–3.64 mm), the empty
+  opening refused by the 37 mm bound as designed, 7200 dpi opening 1
+  verified, `--overscan 0.5` verified on four openings (default kept).
+  His mounts sat branding side up and read the right way round.
+- **Slide insertion rule confirmed on both units (docs only).** The
+  photographer of the owner's slide confirmed that the Test 124 preview
+  is the right way round, and the contributor's mounts sat branding side
+  up with pictures reading correctly, so README, ROADMAP and the test
+  log now say "the branded or shiny side (the front) up toward the
+  holder's open face" (issue #70).
+- **Faster dust removal and TIFF writing, same output (PR #83,
+  bearyjd).** `remove_dust`
+  builds the fill plan once for all channels and reads the summed-area
+  tables only at the masked pixels; `write_tiff16` streams the pixel
+  block instead of joining a copy; `align_channels` copies once. Pixels
+  and written bytes are identical to before (offline suite
+  `test_postscan_perf`, compared against a frozen copy of the old code).
+  Merged 2026-11-09 after the offline check (test log): 8 new tests,
+  release check 756 passed, 54 skipped; eye check on a real frame from the
+  owner's unit done 2026-11-10 (Test 126).
+- **SANE backend: the slide-holder geometry tables (PR #86, bearyjd,
+  offline).** `tools/gen_sane_tables.py` freezes
+  `holder.slide_dual_geometry()` for openings 1-4 of each dual profile
+  into `<KEY>_SLIDES[4]` next to the strip `<KEY>_FRAMES[6]`, and
+  `Profile` gains a `slides` pointer (nullptr on plain3600).
+  `test_sane_geometry` checks every table against the generator, the
+  Profile wiring, and the slide path's FEEDL + wire-travel bound inside
+  FEEDL_CEILING (opening 4 ends 175-311 steps inside it). Merged
+  2026-11-09; nothing read the tables yet at that point.
+- **SANE backend: the `holder` option and the slide travel bound
+  (issue #70 step 2 of the v10 list, PR #87; run on the owner's unit,
+  Test 125: load, openings 1 and 4 at 600 dpi, eject).** A new string option `holder` (`strip`, the default, or
+  `slide`) in the Film group, right before `frame`. With `slide`, `frame`
+  means the opening (its range swaps to 1-4 and a higher frame is pulled
+  down to 4, with RELOAD_OPTIONS), and the backend positions and sizes
+  the pass from the profile's `slides[]` ledger instead of `frames[]`;
+  the same POSITION program and the same move, only the FEEDL target and
+  the window differ. `gl126_ops` gains `HolderKind`, `kFeedlSlideMax` and
+  `slide_travel_end()`; `feedl_for_frame()`/`frame_geometry()` take the
+  holder (strip default, every existing caller unchanged) and, for the
+  slide holder, also refuse an opening whose FEEDL + wire travel would
+  pass FEEDL_CEILING, the driver's own `slide_dual_geometry()` bound.
+  Refused before anything is written: opening 0 or 5, and the slide
+  holder on plain 3600 dpi (no slide ledger; its window clips a mounted
+  slide, Test 85). Parameter reporting stays tolerant of that last
+  request (it answers with the strip geometry) so an option change never
+  throws; the refusal is sane_start's. Verified offline against a build
+  of sane-backends `1d47d7c` with the integration patch: 0 warnings,
+  upstream's genesys testsuite PASS, `test_sane_magazine` 43 (one new,
+  the range swap and clamp through the real option path),
+  `test_sane_open_params` 8 (one new, the session sized from `slides[]`),
+  `test_sane_geometry` 10 (two new, the compiled slide path against
+  `slide_geom_entries()` and `holder.slide_travel_end()`),
+  `test_sane_ops` 52, `test_sane_calibration_cache` 6. The hardware
+  run (load, opening 1 and 4, eject through scanimage) followed the same
+  day (Test 125).
+
+## v0.2.12 — Shiny Side Slides — 2026-11-08
+
+- **README: a safety section before anything else.** "Read this before
+  you connect a scanner": use at your own risk, the OpticFilm 135i
+  (`07b3:1436`) is the only supported model, do not patch the product id
+  to open another scanner (issue #72), the four rules that apply to every
+  unit, and a pointer to docs/hardware-safety.md. Requirements and the
+  disclaimer say the same; the SANE paragraph now mentions v9.
+
+- **Capture guide (`docs/capture-guide.md`, issue #72).** How to record
+  the manufacturer's software driving the scanner from a Windows virtual
+  machine with usbmon, for a unit or model that behaves differently
+  (the OpticFilm 135 without infrared). Safety rules first, at the
+  reader's own risk; one program at a time, power cycle afterwards; what
+  to note and send, and the size/privacy trade-off (`-s 0` vs `-s 256`).
+
+- **SANE submission revision v9 pushed to merge request !1032 (2026-11-08).**
+  v8 plus the calibration stop gate (co-authored by bearyjd) and a
+  comments-only commit, nothing rebased, `94628f3f2..18bea9b32`; fork
+  pipeline 8/8 green. Pushed after v9 had run on the owner's unit (Test
+  118) and on bearyjd's unit through the whole test table, 600 dpi, plain
+  3600 and 3600 dpi infrared (test log, external reports of 2026-11-07).
+  The merge request's description now says two units. Under review.
+
+- **`--slide-positive`: a positive slide written as a positive (issue
+  #70 step 3, bearyjd). Run on one real slide.** The switch changes the
+  ORIENTATION only: slides already come out uninverted. With `--holder
+  slide`, the
+  products and overscan frames (visible and IR alike) get the vendor
+  orientation the `--positive` path uses (horizontal mirror +
+  rot90), and **no inversion**: the values are the raw linear scan,
+  written without the sRGB ICC tag (the tag describes a gamma-encoded
+  image; this one is linear, so it looks dark in an ordinary viewer). The 2400 dpi per-axis resolution follows
+  the turn. `--positive` (the negative's density inversion) stays
+  refused with `--holder slide`, as the contributor proposed in #70;
+  its message now points at `--slide-positive`. Without the switch a
+  slide is written raw, as before, so a mounted negative is untouched.
+  Strip output with and without `--positive` is unchanged
+  (`tests/test_slide_positive.py`, 7 tests: no `to_positive` call on
+  the slide path, the turned values equal the raw ones, no ICC, the
+  swapped 2400 dpi resolution tags on all four files, strip
+  orientation unchanged, the refusals before the device opens, the
+  sidecar's `cli.slide_positive`). Nothing sent to the scanner changes.
+  On hardware (opening 1, 3600 dpi dual, cardboard mount): the crop
+  verified (margins lead 3.593 mm, trail 3.178 mm); the positive crop
+  equals the plain crop of the same opening rotated 270 degrees and
+  mirrored (correlation +1.000 on a 96x96 block-mean comparison), it is
+  not inverted (mean 6484 against 6461 of 65535), and the slide is
+  upright and not mirrored by the owner's eye. One slide, one mount.
+  Run on the owner's unit as well (Test 124, 2026-11-08, one pass
+  through all three steps: FEEDL 6255, crop verified on the IR channel,
+  35.12 mm aperture, the slide whole and upright by eye); two units,
+  two slides. Insertion rule from a second pass: the mount's white,
+  shiny side (the film base) up toward the holder's open face; the
+  picture then reads the right way round with `--slide-positive`.
+
+- **Slide crop keyed on the IR channel (issue #70 step 2, bearyjd).
+  Synthetic fixtures, plus one real mount (opening 1, verified).** `scan --holder
+  slide` now checks each opening's coverage and crops, with the strips'
+  contract: the full overscan frame(s) are always kept, the cropped
+  pair (`-o`, with `--ir` also `-ir.tiff`) is written only when
+  "coverage VERIFIED", otherwise "NOT verified", no product, exit 4.
+  `aperture_crop.measure_slide_coverage()` looks for the slide mount's
+  aperture in the IR channel only (the mount is opaque to IR, the film
+  is not; visible light was fooled by dark picture content, Test 84),
+  with the strip edge finder and binning, and accepts one lit run of
+  33.8-37 mm (Tests 84/85: 35.06-35.1 mm; four cardboard mounts on 2026-11-07: 34.16-34.45 mm) whose two margins each hold
+  the 1.5 mm crop pad inside the window; the crop is padded by 1.5 mm
+  per side. An IR-dense picture band at the mount edge looks like mount
+  and shortens the run: with the floor and the pad, apertures up to
+  35.3 mm (floor + pad) are kept whole by a verified crop (tested with 0.5-5 mm
+  bands). Above 35.3 mm a band can still be cut (a 37 mm aperture with
+  a 3 mm band reads like a clean 34.0 mm mount; pinned by a test as the
+  documented limit). On hardware (cardboard mounts of several brands,
+  3600 dpi dual) the lit run measured 34.16-34.45 mm over openings 1-4,
+  so the earlier 34.5 mm floor refused three of four; with the 33.8 mm
+  floor opening 1 verified (margins lead 3.567 mm, trail 3.208 mm,
+  5184x5289 pair) and the slide was complete by eye; only opening 1 was
+  re-run. Shorter runs are NOT verified rather than cut
+  (the strip's 25 mm floor would have cropped into the picture and
+  called it verified). Also NOT verified, exit 4: a 33 mm mount, a mount
+  turned 90 degrees (its ~23 mm side along the transport), the 38.05 mm
+  opening itself (no mount, or an IR-translucent mount). The crop is
+  along the transport, as for strips. No `--position-offset` hint for
+  slides (the margins say where the slide sits in its mount). Sidecar
+  `coverage.method: "slide-ir"`, `coverage.crop_pad_mm: 1.5`. `of135i
+  recrop` refuses an overscan file whose sidecar says `holder: slide`
+  (it would apply the strip check). Nothing sent to the scanner changes.
+  `measure_coverage()` gains `min_aperture_mm` (strip default unchanged).
+  New `tests/test_slide_crop.py` (14 tests: centred, off-centre and
+  dark-grey mounts verified at 600/1200/3600 dpi; edge bands never cut
+  by a verified crop; the 35.3 mm guarantee and its limit; the floor
+  and the pad margin by behaviour; IR-dense
+  edge, empty opening, IR-translucent mount, turned mount and a clipped
+  window NOT verified; recrop's refusal; the strip default unchanged;
+  the CLI's verified and NOT-verified outputs).
+
+- **`scan --holder slide`: the mounted-slide holder, positioned per
+  opening (issue #70 step 1, bearyjd). Run on hardware on one unit.**
+  `--holder {strip,slide}`, default `strip` (unchanged, byte-identical
+  on the wire). With `slide`, `--frame N` / `--frames` are slide
+  openings 1-4 and each is positioned on the #67 grid through
+  `holder.slide_dual_geometry()`, with `--position-offset` applied and
+  the slide-only travel check; `Scanner.scan(slide=True)` checks that
+  whole geometry before the operation, so a refusal sends nothing. What
+  goes to the scanner per opening: the strip path's own phases
+  (calibration, POSITION, scan, PARK); only the FEEDL (slide 1-4 at
+  3600 dpi dual: 6255 / 24000 / 41745 / 59490) and the line count
+  differ. Dual-light profiles only (plain 3600 clips a mounted slide
+  across, Test 85), default `--overscan 1.5`; plain 3600, `--film 110`
+  and `--positive` (a negative inversion, which would invert a positive
+  slide) are refused before the device opens. Output: the full overscan
+  frame(s) always (`.overscan.tiff`, with `--ir` also
+  `-ir.overscan.tiff`), the cropped pair when the IR crop (entry above)
+  verifies, sidecar `holder: "slide"`. `digitize` is unchanged (its roll,
+  album and 110 workflow is strip-shaped). `tests/test_slides.py` grows
+  from 5 to 11 tests (wire FEEDL and line count per opening with and
+  without the offset, refusals with zero phases run, the CLI refusals
+  before the device opens, one opening end to end off hardware).
+  Hardware run on one unit with cardboard mounts of a few brands:
+  openings 1-4 at 3600 dpi and opening 1 at 600 dpi, FEEDL as modelled,
+  no poll timeouts, lit aperture centred within -0.30..+0.22 mm along
+  the transport. Still experimental.
+
 - **Mounted-slide geometry model, library only (PR #67, bearyjd).**
   `of135i/holder.py` carries the slide holder's measured grid from Test
   84 (`SLIDE_FIDUCIAL`: 38.05 mm openings on a 62.6 mm pitch, opening 1
   extrapolated at 23.5 mm) and `slide_dual_geometry()`, the strip path's
   dual geometry with that model, the `--position-offset` shift, and one
   stricter travel check for slides (FEEDL plus the wire's travel must
-  stay inside the proven ceiling; slide 4 keeps 175 to 307 steps on every
+  stay inside the proven ceiling; slide 4 keeps 175 to 311 steps on every
   profile at the 1.5 mm default overscan). (Upstream text; in this fork `scan --slides` already calls it.) Upstream: no
   option selects the slide holder, nothing sent to the scanner changes.
   `tests/test_slides.py` (5 tests) pins the numbers, the per-profile
@@ -117,12 +447,17 @@ one exists; "offline" means implemented and tested without the scanner.
   sidecar's host block (`driver_codename`), so a report from another
   unit names the release it ran. `tests/test_release_check.py` holds the
   CHANGELOG heading, the version line and the sidecar to it.
-- **External reports from the second unit (test log, 2026-11-06).** The
-  cross-unit check, gated: 4 of 4 completed, exit 0, coverage verified at
-  frame 1 with the slide holder. SANE v9's magazine load, twice: one miss
-  with the known "transport ran, cassette not taken" signature, one load;
+- **External reports from the second unit (test log, 2026-11-06 and
+  2026-11-07).** The cross-unit check, gated: 4 of 4 completed, exit 0,
+  coverage verified at frame 1 with the slide holder. SANE v9 through its
+  test table on that unit: load (7 of 10 cold loads over all runs, the
+  misses with the known "transport ran, cassette not taken" signature;
   from the reg 0x32 write to the end of the load the backend's transfers
-  match the Python driver's on that unit. v9's scans there are pending.
+  match the Python driver's), scans at 600 dpi, plain 3600 and 3600 dpi
+  infrared, and eject, all completed. Every one of the 21 reg 0x100 gate
+  polls on that host found the engine still running and waited 9–26 ms;
+  none timed out. Calibration offsets identical to the owner's unit,
+  gains within two codes. v9 is ready to push.
 
 - **Per-unit position offset: `--position-offset MM` on `scan` and
   `digitize` (issue #61).** The corrected mean mapping was fitted on one

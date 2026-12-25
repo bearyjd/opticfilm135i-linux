@@ -88,9 +88,8 @@ does not authorize contacting recipients or sending material.
 **Deferred to a later version (explicitly out of scope for A):**
 - Speed tuning of the replayed command stream.
 - Cross-unit support (the developer has one physical unit — a documented
-  limitation, compensated by run-time calibration; since 2026-10
-  two other users' units have run the driver, see **A — Accepted
-  limitations**).
+  limitation, compensated by run-time calibration; which other units have
+  run the driver is under **A — Accepted limitations**).
 - Hardware-button daemon / auto-load on insert.
 - Any GUI or SANE frontend integration (that is B1+).
 
@@ -141,12 +140,20 @@ complete.**
 
 Each is outside the promised function or has a verified safe handling:
 - **Cross-unit:** the maintainer has one unit; behaviour is compensated by
-  run-time calibration and honestly labelled. Since 2026-10 two other
-  units have reported (issue #35): both scan, both fail calibration
+  run-time calibration and honestly labelled. Three 135i units have run
+  this driver: the maintainer's and two users' (README, "How many units
+  have run it", says what each has run). Recordings of three further
+  units, published by another project, have informed it; they have not run
+  it. The two users' units reported from 2026-10
+  (issue #35): both scan, both failed calibration
   intermittently on a step this unit never fails; the contributed fix
   (`--cal-wait-scanstop`, now the default) removed the failure on both
-  (docs/cal-scanstop-gate.md).
-  (Out of scope for A; tracked in the issue.)
+  (docs/cal-scanstop-gate.md), and the SANE backend's v9 has run its whole
+  test table on one of them. One OpticFilm 135 (`07b3:1422`, no infrared)
+  has also been tried with a patched product id (issue #72): the mechanics
+  ran, the red channel did not; it is a different model and is not
+  supported (README, "Read this before you connect a scanner").
+  (Out of scope for A; tracked in the issues.)
 - **Colour interpretation:** the driver delivers correct raw data; colour
   is the application's job. (Out of scope by design.)
 - **Speed:** correct but not tuned. (Out of scope for A; a functional scan
@@ -326,12 +333,69 @@ beyond two loads; dust removal scaled by dpi for the low resolutions is
 done (PR #66, bearyjd, 2026-11-07: footprints in physical size, 3600 dpi
 unchanged, the Test 84 slide eye-checked at 600 dpi), and the measured
 grid is in the code as `SLIDE_FIDUCIAL` / `slide_dual_geometry()` (PR
-#67, bearyjd, 2026-11-07, no caller yet). The remaining steps are being
+#67, bearyjd, 2026-11-07). The remaining steps are being
 built by the contributor on his unit, in the order holder option, crop,
-positive output, hardware runs (issue #70, 2026-11-07). C2 is
+positive output, hardware runs (issue #70, 2026-11-07). Step 1, the
+holder option, is written, offline-tested and hardware-run on one unit
+(openings 1-4 at 3600 dpi plus opening 1 at 600 dpi, centre offsets
+-0.30..+0.22 mm): `scan --holder slide`, `--frame N` = opening N
+positioned on that grid with `--position-offset`, dual profiles only,
+`--positive` refused, the
+full overscan frames always kept. Step 2, the IR-keyed crop, is written
+and tested on synthetic fixtures and run on a real mount (opening 1,
+verified, margins lead 3.567 mm, trail 3.208 mm; only opening 1 re-run):
+the mount's aperture found in the IR channel, 33.8-37 mm (the measured
+lit runs are 34.16-34.45 mm; the earlier 34.5 mm floor refused three of
+four openings), cropped with a 1.5 mm pad per side (apertures up to
+35.3 mm kept whole), the strips' verified / NOT verified contract with
+the overscan kept. Step 3, positive output,
+is written, offline-tested and run on one real slide (opening 1: upright
+and not mirrored, not inverted; one slide, one mount): `--slide-positive`
+turns the slide to the vendor orientation without inverting it
+(`--positive`, the negative inversion, stays refused with slides). All
+three steps were then run on the owner's unit in one pass (Test 124,
+2026-11-08: crop verified, slide whole and upright), so they hold on two
+units with two slides; merged as PRs #73, #74 and #75. Insertion rule
+(Test 124): the branded or shiny side of the mount up toward the
+holder's open face; orientation confirmed by the photographer of the
+owner's slide, and the contributor's mounts sat the same way. Open: the
+lateral crop, more mounts. C2 is
 done when that list is verified on a mounted slide. **Brought forward
 2026-09-18 (owner's decision, slides are in scope for the driver): in
 progress.**
+
+**C2 in the SANE backend (towards submission revision v10, issue #70,
+2026-11-08 plan; desk work until the maintainers react to v9).** The
+five items and where they stand (2026-11-09): (1) the slide ledger,
+`<KEY>_SLIDES[4]` per dual profile from `slide_dual_geometry()`, with
+the generator parity test extended: done, PR #86 (bearyjd), merged
+2026-11-09, offline. (2) The `holder` option (strip / slide, strip the
+default) that makes `frame` mean opening 1-4, `frame_geometry()` and
+`feedl_for_frame()` taking the holder, and the slide-only travel bound
+(FEEDL + wire travel inside the ceiling) checked before anything is
+sent: written and offline-verified 2026-11-09 against a built backend
+(see CHANGELOG, v0.2.13), merged (PR #87) and run on the owner's
+unit (Test 125). (3) The crop stays
+out: the backend delivers the whole overscan window for a slide as for a
+strip (submission limitation 2); one sentence for the merge request and
+the man page, not written yet. (4) Hardware: scanimage runs with the
+slide holder (load, opening 1 and 4, eject): the owner's unit done
+2026-11-09 at 600 dpi on master `c77c4fb` (Test 125, FEEDL as tabled, no
+poll timeouts); the contributor's unit done 2026-11-15 on master
+`4efb5bc` (test log, external report; same FEEDL values, no poll
+timeouts). (5) The contributor's two held patches (logging, load-guidance
+text, PR #84, draft): rebased onto the v9 tip and held; review notes in
+the PR thread. Limitation 9 of the submission ("strip holder only") is
+rewritten only after (4). **2026-12-06: revision v10 is prepared offline
+and NOT pushed**: v9 plus the contributor's two patches (logging,
+load-guidance text), as accepted, and the slide holder as one commit; the
+export is in `sane/wp3-package/` (README) and limitation 9 is rewritten in
+`docs/sane-wp3-submission.md`. Pushing it to the merge request is the
+owner's decision. **Pushed 2026-12-08.** Revision v13 (v10 plus the
+7200 dpi pixel-row commit, run on hardware in Test 127, the commit that
+stops the park writing the scan counter, run on hardware in Test 128, and
+a wording-only commit about the second unit) is prepared and exported to
+`sane/wp3-package/`, and was **pushed 2026-12-24**.
 
 ---
 
@@ -365,16 +429,26 @@ progress.**
   v7 (2026-10-13) and revision v8 (2026-10-16), the latter dropping the
   backend's process lock at a maintainer's question; v8 is what the
   merge request carries, its pipeline is green, and there is no review
-  verdict yet. Revision v9 (2026-11-05: v8 plus the
-  calibration stop gate, `docs/cal-scanstop-gate.md`) is prepared in
-  `sane/wp3-package/` and not pushed. B2's definition of done
+  verdict yet. Revision v9 (v8 plus the calibration stop gate,
+  `docs/cal-scanstop-gate.md`, prepared 2026-11-05) was pushed on
+  2026-11-08 after it had run on the owner's unit and on a second unit
+  (600, plain 3600 and infrared 3600 dpi, every gate wait doing work);
+  the merge request now carries v9 (`18bea9b32`), pipeline green,
+  description updated to two units, still no verdict. B2's definition of done
   is *submitted, review-ready* (see **B2 — SANE contribution delivered**
   above), which the submission meets; *accepted → published* is the
   maintainers' decision and is not a gate we can close. The blocker list
   in **B2 — preparation phase** below is kept as the record.
 - **C — full-length holder:** C1 is done for the driver and verified
   through the backend as far as it promises (per-criterion status above);
-  C2 (slides) is pending, scheduled after B2. History: the strip holder's six
+  C2 (slides): steps 1–3 (holder option, IR-keyed crop, positive output)
+  were built by a contributor and merged 2026-11-08 after runs on two
+  units (Tests 121–124; see the C section); open: the lateral crop, more
+  mounts. In the SANE backend the slide ledger is in (PR #86,
+  2026-11-09) and the `holder` option with the slide travel bound is
+  written, offline-verified and run on the owner's unit (2026-11-09,
+  Test 125, and on the second unit, external report of 2026-11-15; see
+  "C2 in the SANE backend" in the C section). History: the strip holder's six
   apertures are measured and the driver reaches and scans all six
   positions on hardware — transport, scan and PARK verified across
   three separate empty-holder loads plus one with film (Test 55–57).
@@ -447,7 +521,8 @@ progress.**
     with the compatible .cal cache present, both calibrated and completed).
     --force-calibration is no longer required for an ordinary scan.
   - Slide holder: empty-holder mechanics characterised 2026-09-17 (S1+S2,
-    docs/slide-holder-analysis.md); imaging + crop pending a physical slide
+    docs/slide-holder-analysis.md); imaging, crop and positive output run
+    on real slides on two units 2026-11-08 (Tests 121–124, C2 steps 1–3)
 - **A6 note** (Test 44/46): the driver's eject stalled from a state only
   the backend's first `init()` produced; that `init()` now writes nothing.
   No CLI workflow was ever affected. The stall mechanism itself is an
@@ -684,7 +759,7 @@ promised scope require them. VueScan stays out of public docs.
 
 **WP-3 — SANE submission package (B2). SUBMITTED 2026-09-29 as merge
 request !1032 (<https://gitlab.com/sane-project/backends/-/merge_requests/1032>);
-open, under review, not merged. v8 (2026-10-15: process lock removed from the backend at the maintainer's question, mark path and test env var renamed, `.desc` status `:basic` + "Experimental") pushed to the merge request 2026-10-16 (fork branch `wp3-gl126-submission-v5` now holds v8, tip `94628f3f2`; pipeline green, no conflicts; description's "Known limitations" rewritten, reply posted in the maintainer's thread), not hardware-run.** Prepared and rebased onto current
+open, under review, not merged. v8 (2026-10-15: process lock removed from the backend at the maintainer's question, mark path and test env var renamed, `.desc` status `:basic` + "Experimental") pushed to the merge request 2026-10-16 (fork branch `wp3-gl126-submission-v5` now holds v8, tip `94628f3f2`; pipeline green, no conflicts; description's "Known limitations" rewritten, reply posted in the maintainer's thread), not hardware-run. v9 (v8 plus the calibration stop gate, co-authored by bearyjd) pushed 2026-11-08 as a fast-forward, tip `18bea9b32`, pipeline 8/8, after running on the owner's unit (Test 118) and on bearyjd's unit through the whole test table; description now says two units.** Prepared and rebased onto current
 upstream 2026-09-28 (v3), comments cleaned of every internal citation
 the same evening (v4), and 42 lines of dead code removed 2026-09-29 after
 the upstream clang CI job rejected them (v5), and v5 rebased onto
