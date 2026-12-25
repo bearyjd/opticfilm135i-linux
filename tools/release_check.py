@@ -56,6 +56,7 @@ SUITES = (
     ("test_cr_mismatch_details", "core"), ("test_trace_recorder", "core"),
     ("test_position_offset", "core"), ("test_recrop", "core"), ("test_album", "core"),
     ("test_py310_syntax", "core"), ("test_cold_homing_rounds", "core"),
+    ("test_vendor_cold_start", "core"),
     ("test_diag_readback_regs", "core"), ("test_load_probe", "core"), ("test_replay_harness", "core"),
     ("test_postscan_perf", "core"), ("test_failure_evidence", "core"),
     ("test_pre_scan_poll_timeouts", "core"),

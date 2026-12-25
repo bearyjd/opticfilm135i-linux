@@ -1860,7 +1860,13 @@ def _cmd_load(args: argparse.Namespace) -> int:
     if args.probe and (args.next_strip or args.double_jog):
         print("error: --probe excludes --next-strip and --double-jog", file=sys.stderr)
         return 2
+    if args.vendor_start and (args.release or args.double_jog or args.next_strip
+                              or args.cold_homing_rounds != 3):
+        print("error: --vendor-start excludes --release, --double-jog, --next-strip and "
+              "--cold-homing-rounds", file=sys.stderr)
+        return 2
     return loadflow.run(ask=input, release_only=args.release, double_jog=args.double_jog,
+                        vendor_start=args.vendor_start,
                         next_strip=args.next_strip,
                         cold_homing_rounds=args.cold_homing_rounds,
                         probe_dir=args.probe)
@@ -4206,6 +4212,11 @@ def build_parser() -> argparse.ArgumentParser:
              "jog and reinsert, run the app-start jog a second time from the loose "
              "position and reinsert again before loading -- the A/B for loading in one "
              "power cycle from a latched magazine")
+    p_load.add_argument("--vendor-start", action="store_true",
+        help="EXPERIMENTAL, unverified on hardware, motor-affecting: on a cold (power-"
+             "cycled) scanner run one app-start jog (3 moves) instead of three homing "
+             "rounds plus the jog (12 moves). Stops before any move if the holder sensor "
+             "reads clear. No effect on a scanner that is not cold")
     p_load.add_argument("--next-strip", action="store_true",
         help="load the next strip after an eject in the same power-on: no jog, no "
              "reinsert prompt; the magazine must already be pushed in to the stop with "

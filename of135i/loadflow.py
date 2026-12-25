@@ -131,7 +131,7 @@ it and use the full load."""
 
 def run(ask=input, release_only: bool = False, double_jog: bool = False,
         next_strip: bool = False, cold_homing_rounds: int = 3,
-        probe_dir: str | None = None) -> int:
+        probe_dir: str | None = None, vendor_start: bool = False) -> int:
     """Run the vendor's magazine insert flow end to end; returns the
     process exit code (0 loaded, 1 failed/refused, 2 bad combination of
     modes, 130 interrupted). ``ask`` is called with the reinsert prompt
@@ -165,7 +165,17 @@ def run(ask=input, release_only: bool = False, double_jog: bool = False,
     read-only JSON register snapshots into DIR after the jog, at the stop
     (after the reinsert prompt, before any load write) and after the load
     -- see loadprobe.py. Reads only; the write sequence is identical with
-    and without it. Not combined with ``next_strip`` or ``double_jog``."""
+    and without it. Not combined with ``next_strip`` or ``double_jog``.
+
+    ``vendor_start=True`` (``of135i load --vendor-start``) is the opt-in
+    EXPERIMENTAL Scanner.vendor_cold_start(): on a COLD scanner, one
+    app-start jog instead of three homing rounds plus that jog. Unverified
+    on hardware. On a scanner that is not cold it changes nothing. Not
+    combined with the other modes or a changed ``cold_homing_rounds``."""
+    if vendor_start and (release_only or double_jog or next_strip
+                         or cold_homing_rounds != 3):
+        raise ValueError("vendor_start is not combined with release_only, double_jog, "
+                         "next_strip or cold_homing_rounds")
     if next_strip and (release_only or double_jog):
         raise ValueError("next_strip is not combined with release_only or double_jog")
     if probe_dir is not None and (next_strip or double_jog):
@@ -190,9 +200,15 @@ def run(ask=input, release_only: bool = False, double_jog: bool = False,
                 return 1
             if next_strip:
                 return _run_next_strip(scanner)
-            scanner.initialize(prep=False)
-            print("running the vendor app-start jog (feed, feed, eject)...")
-            scanner.jog_magazine()       # raises StrictPollTimeoutError -> exit 1 below
+            if vendor_start:
+                scanner.check_start_state()   # read-only
+            if vendor_start and scanner.session.state is SessionState.COLD:
+                print("EXPERIMENT: cold start with one app-start jog (feed, feed, eject)...")
+                scanner.vendor_cold_start()  # includes the jog; raises -> exit 1 below
+            else:
+                scanner.initialize(prep=False)
+                print("running the vendor app-start jog (feed, feed, eject)...")
+                scanner.jog_magazine()   # raises StrictPollTimeoutError -> exit 1 below
             events = scanner.io.drain_events()
             print(f"interrupt events after the jog: {events}")
             _probe(scanner, probe_dir, "after-jog", events)

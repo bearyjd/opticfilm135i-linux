@@ -169,6 +169,30 @@ the loader profile — which none of our loads ever ran. Driver: new
 operator reinserts to the stop → load. Details and the next hardware
 step in docs/test-log.md, Test 15.
 
+## One jog at power-on (`--vendor-start`)
+
+**Offline, from vendor-app traffic on one unit; NOT hardware-verified.**
+A cold `of135i load` runs cold_init's three homing rounds and then the
+app-start jog: the same three moves (feed 6690, feed 6690, eject 3090)
+four times, twelve moves. In every complete start-up jog recorded on the
+owner's unit (11 of 11) the vendor app ran them once. The capture cold_init was written from
+(2026-09-02, another unit) shows three rounds; why is not known.
+
+`of135i load --vendor-start` leaves out cold_init and sends OPEN and JOG as
+the load flow already does. Against a recorded power-on with a holder in the
+slot, those writes match in order and value except four: we write the
+chip-id ack and a final 0x09=00 that fall outside the compared span or are
+absent there, and the vendor writes 0x114/0x115=80 and a second EEPROM
+window selector that our table lacks. The jog is kept rather than the homing
+rounds because Tests 11b-15 failed to engage without OPEN and JOG.
+
+It refuses to move when the loader sensor reads clear after OPEN: the
+re-seating traverse below exists only in cold_init. Default off.
+
+Before it can become the default: supervised cold loads with the owner
+present, each followed by a one-slide scan to check position, and a note of
+any retry or missed feed.
+
 ## Cold start on a displaced cassette (Test 112)
 
 **Offline, from a vendor capture; NOT hardware-verified.** After the
